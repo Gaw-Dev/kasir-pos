@@ -14,30 +14,19 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v4
         with:
-          node-version: "26.15.1"
-          check-latest: true
+          node-version: "24"
+          cache: "npm"
 
-      - name: Verify Node version
-        run: |
-          which node
-          node -v
-          npm -v
-
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm ci
 
       - name: Typecheck & build web
         run: |
@@ -46,8 +35,9 @@ jobs:
 
       - name: Sync Capacitor Android
         run: |
-          node -v
-          npx cap sync android
+          command -v node
+          node -p "process.version + ' ' + process.execPath"
+          npm exec -- cap sync android
 
       - name: Build Debug APK
         working-directory: android
