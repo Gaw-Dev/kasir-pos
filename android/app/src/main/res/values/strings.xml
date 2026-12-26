@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Lagota POS</string>
+    <string name="title_activity_main">Lagota POS</string>
+    <string name="package_name">com.lagota.pos</string>
+    <string name="custom_url_scheme">com.lagota.pos</string>
+</resources>

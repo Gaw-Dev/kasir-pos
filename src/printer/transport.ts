@@ -1,0 +1,85 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { PosConfig } from '../db/schema';
+import { buildEscPosTestCut } from './escpos';
+
+export interface PrintResult {
+  ok: boolean;
+  message: string;
+}
+
+interface EscPosPrinterPlugin {
+  printTcp(options: {
+    host: string;
+    port: number;
+    base64Data: string;
+    timeoutMs?: number;
+  }): Promise<PrintResult>;
+  printBluetooth(options: {
+    macAddress: string;
+    base64Data: string;
+  }): Promise<PrintResult>;
+}
+
+const EscPosPrinter = registerPlugin<EscPosPrinterPlugin>('EscPosPrinter');
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    const chars: string[] = [];
+    for (let j = 0; j < chunk.length; j++) {
+      chars.push(String.fromCharCode(chunk[j]));
+    }
+    binary += chars.join('');
+  }
+  return btoa(binary);
+}
+
+export async function printRawBytes(
+  config: PosConfig,
+  bytes: Uint8Array
+): Promise<PrintResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      ok: false,
+      message: `Mode browser/dev: ${bytes.length} byte ESC/POS siap (auto-cut ${config.cut_mode}). Install APK di Android untuk cetak langsung.`,
+    };
+  }
+
+  const base64Data = uint8ToBase64(bytes);
+
+  try {
+    if (config.printer_transport === 'lan') {
+      return await EscPosPrinter.printTcp({
+        host: config.printer_ip.trim(),
+        port: config.printer_port || 9100,
+        base64Data,
+        timeoutMs: 4000,
+      });
+    }
+
+    if (config.printer_transport === 'bluetooth') {
+      return await EscPosPrinter.printBluetooth({
+        macAddress: config.printer_ip.trim(),
+        base64Data,
+      });
+    }
+
+    return {
+      ok: false,
+      message: 'Transport USB OTG belum diaktifkan di bridge ini.',
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      message: `Error native printer: ${detail}`,
+    };
+  }
+}
+
+export async function testCutPrinter(config: PosConfig): Promise<PrintResult> {
+  const bytes = buildEscPosTestCut(config);
+  return printRawBytes(config, bytes);
+}

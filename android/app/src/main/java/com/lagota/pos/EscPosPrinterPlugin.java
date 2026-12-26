@@ -1,0 +1,105 @@
+package com.lagota.pos;
+
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothSocket;
+import android.util.Base64;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@CapacitorPlugin(name = "EscPosPrinter")
+public class EscPosPrinterPlugin extends Plugin {
+
+    private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    @PluginMethod
+    public void printTcp(PluginCall call) {
+        String host = call.getString("host", "");
+        int port = call.getInt("port", 9100);
+        String base64Data = call.getString("base64Data", "");
+        int timeoutMs = call.getInt("timeoutMs", 4000);
+
+        if (host.isEmpty() || base64Data.isEmpty()) {
+            call.reject("Host atau data ESC/POS kosong");
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                byte[] raw = Base64.decode(base64Data, Base64.DEFAULT);
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(host, port), timeoutMs);
+                    OutputStream out = socket.getOutputStream();
+                    out.write(raw);
+                    out.flush();
+                }
+
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("message", "Terkirim ke Epson LAN " + host + ":" + port);
+                call.resolve(res);
+            } catch (Exception e) {
+                JSObject res = new JSObject();
+                res.put("ok", false);
+                res.put("message", "Gagal LAN print: " + e.getMessage());
+                call.resolve(res);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void printBluetooth(PluginCall call) {
+        String mac = call.getString("macAddress", "");
+        String base64Data = call.getString("base64Data", "");
+
+        if (mac.isEmpty() || base64Data.isEmpty()) {
+            call.reject("MAC address Bluetooth atau data kosong");
+            return;
+        }
+
+        executor.execute(() -> {
+            BluetoothSocket socket = null;
+            try {
+                byte[] raw = Base64.decode(base64Data, Base64.DEFAULT);
+                BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null) {
+                    throw new IllegalStateException("Perangkat tidak punya Bluetooth");
+                }
+                BluetoothDevice device = adapter.getRemoteDevice(mac);
+                socket = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                adapter.cancelDiscovery();
+                socket.connect();
+
+                OutputStream out = socket.getOutputStream();
+                out.write(raw);
+                out.flush();
+
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("message", "Terkirim ke Epson Bluetooth " + mac);
+                call.resolve(res);
+            } catch (Exception e) {
+                JSObject res = new JSObject();
+                res.put("ok", false);
+                res.put("message", "Gagal BT print: " + e.getMessage());
+                call.resolve(res);
+            } finally {
+                if (socket != null) {
+                    try { socket.close(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+}
