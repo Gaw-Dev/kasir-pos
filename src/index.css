@@ -387,3 +387,23 @@ td strong { color: var(--ink); font-size: 11px; }
   justify-content: flex-end;
   margin-top: 20px;
 }
+
+.send-mode-choice {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid #e7e3dc;
+  border-radius: 12px;
+  background: #fbfaf7;
+  font-size: 11px;
+}
+.send-mode-choice label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.send-mode-choice input {
+  accent-color: var(--green, #315d46);
+}
