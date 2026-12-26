@@ -1,4 +1,4 @@
-import type { Category, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, UserAccount } from './schema';
+import type { Category, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UserAccount } from './schema';
 import { DEFAULT_CONFIG, SEED_PRODUCTS } from './seed';
 
 const KEYS = {
@@ -15,15 +15,21 @@ const KEYS = {
 };
 
 const DEFAULT_CATEGORIES: Category[] = [
-  { id: 'hot_coffee', name: 'Hot Coffee' },
-  { id: 'iced_coffee', name: 'Iced Coffee' },
-  { id: 'black_coffee', name: 'Black Coffee' },
-  { id: 'flavored_coffee', name: 'Flavored Coffee' },
-  { id: 'milk_drinks', name: 'Milk Drinks' },
-  { id: 'special_teas', name: 'Special Teas' },
-  { id: 'bottled_250ml', name: 'Botol 250ml' },
-  { id: 'bottled_1l', name: 'Botol 1L' },
+  { id: 'makanan', name: 'Makanan', types: [{ id: 'nasi', name: 'Nasi' }, { id: 'lauk', name: 'Lauk' }, { id: 'mie', name: 'Mie' }] },
+  { id: 'minuman', name: 'Minuman', types: [{ id: 'kopi', name: 'Kopi' }, { id: 'milk', name: 'Milk' }, { id: 'non_kopi', name: 'Non Kopi' }] },
+  { id: 'cemilan', name: 'Cemilan', types: [{ id: 'gorengan', name: 'Gorengan' }, { id: 'bakar', name: 'Bakar' }] },
 ];
+const LEGACY_SEED_NAMES = ['Espresso / Americano Hot', 'Iced Americano', 'Filter Black Coffee', 'Caramel / Vanilla Coffee', 'Cafe Latte / Milk Drink', 'Special Tea', 'Bottled Coffee 250ml', 'Bottled Coffee 1 Liter'];
+
+const DEFAULT_SECTION = { align: 'left' as const, size: 1 as const, bold: false, enabled: true };
+export const DEFAULT_ROUTE_RECEIPT_STYLE: RouteReceiptSettings = {
+  header: { ...DEFAULT_SECTION, align: 'center', bold: true },
+  order_info: { ...DEFAULT_SECTION },
+  items: { ...DEFAULT_SECTION },
+  totals: { ...DEFAULT_SECTION },
+  footer: { ...DEFAULT_SECTION, align: 'center' },
+  show_item_price: true,
+};
 
 export function getDeviceId(): string {
   let id = localStorage.getItem(KEYS.deviceId);
@@ -69,11 +75,35 @@ export function initLocalDatabase(): void {
     }];
     localStorage.setItem(KEYS.routes, JSON.stringify(defaultRoute));
   }
+  const products = JSON.parse(localStorage.getItem(KEYS.products)!) as Product[];
+  const categories = JSON.parse(localStorage.getItem(KEYS.categories)!) as Category[];
+  const orders = JSON.parse(localStorage.getItem(KEYS.orders)!) as Order[];
+  const isUntouchedLegacySeed = products.length === LEGACY_SEED_NAMES.length
+    && products.every((product, index) => product.name === LEGACY_SEED_NAMES[index])
+    && categories.length === 8
+    && categories.every((category) => ['hot_coffee', 'iced_coffee', 'black_coffee', 'flavored_coffee', 'milk_drinks', 'special_teas', 'bottled_250ml', 'bottled_1l'].includes(category.id));
+  if (isUntouchedLegacySeed && orders.length === 0) {
+    const seeded: Product[] = SEED_PRODUCTS.map((product, index) => ({ ...product, id: index + 1 }));
+    localStorage.setItem(KEYS.products, JSON.stringify(seeded));
+    localStorage.setItem(KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES));
+  }
 }
 
 export function getConfig(): PosConfig {
   initLocalDatabase();
-  return JSON.parse(localStorage.getItem(KEYS.config)!) as PosConfig;
+  const stored = JSON.parse(localStorage.getItem(KEYS.config)!) as PosConfig;
+  if (!stored.taxes) {
+    stored.taxes = stored.tax_percent > 0
+      ? [{ id: 'tax-legacy', name: 'Pajak', percent: stored.tax_percent, enabled: true }]
+      : [];
+  }
+  stored.theme ??= { background: '#f5f3ee', surface: '#fffefa', navigation: '#243c2e', text: '#28251f', accent: '#315d46' };
+  stored.app_logo ??= '';
+  stored.navbar_name ??= 'Lagota';
+  stored.navbar_subtitle ??= 'Cafe POS';
+  stored.navbar_logo ??= stored.app_logo;
+  stored.receipt_logo ??= '';
+  return stored;
 }
 
 export function saveConfig(cfg: PosConfig): void {
@@ -91,7 +121,8 @@ export function saveProducts(products: Product[]): void {
 
 export function getCategories(): Category[] {
   initLocalDatabase();
-  return JSON.parse(localStorage.getItem(KEYS.categories)!) as Category[];
+  const categories = JSON.parse(localStorage.getItem(KEYS.categories)!) as Category[];
+  return categories.map((category) => ({ ...category, types: category.types ?? [] }));
 }
 
 export function saveCategories(categories: Category[]): void {
@@ -109,7 +140,12 @@ export function saveUsers(users: UserAccount[]): void {
 
 export function getPrinterRoutes(): PrinterRoute[] {
   initLocalDatabase();
-  return JSON.parse(localStorage.getItem(KEYS.routes)!) as PrinterRoute[];
+  const stored = JSON.parse(localStorage.getItem(KEYS.routes)!) as PrinterRoute[];
+  return stored.map((route) => ({
+    ...route,
+    enabled: route.enabled ?? true,
+    receipt_style: route.receipt_style ?? DEFAULT_ROUTE_RECEIPT_STYLE,
+  }));
 }
 
 export function savePrinterRoutes(routes: PrinterRoute[]): void {
@@ -139,7 +175,17 @@ export function generateOrderNumber(existingOrdersCount: number): string {
 
 export function getOrders(): Order[] {
   initLocalDatabase();
-  return JSON.parse(localStorage.getItem(KEYS.orders)!) as Order[];
+  const orders = JSON.parse(localStorage.getItem(KEYS.orders)!) as Order[];
+  const expiredBefore = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const expired = orders.filter((order) => order.deleted_at && new Date(order.deleted_at).getTime() <= expiredBefore);
+  if (expired.length) {
+    const expiredIds = new Set(expired.map((order) => order.id));
+    localStorage.setItem(KEYS.orders, JSON.stringify(orders.filter((order) => !expiredIds.has(order.id))));
+    const allItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
+    localStorage.setItem(KEYS.orderItems, JSON.stringify(allItems.filter((item) => !expiredIds.has(item.order_id))));
+    return orders.filter((order) => !expiredIds.has(order.id));
+  }
+  return orders;
 }
 
 export function getOrderItemsByOrderId(orderId: string): OrderItem[] {
@@ -157,6 +203,49 @@ export function saveOrderTransaction(order: Order, items: OrderItem[]): void {
   localStorage.setItem(KEYS.orderItems, JSON.stringify(allItems));
 }
 
+export function updateOrderTransaction(order: Order, items: OrderItem[]): void {
+  const orders = getOrders().map((candidate) => candidate.id === order.id ? order : candidate);
+  const currentItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
+  const retainedItems = currentItems.filter((item) => item.order_id !== order.id);
+  localStorage.setItem(KEYS.orders, JSON.stringify(orders));
+  localStorage.setItem(KEYS.orderItems, JSON.stringify([...retainedItems, ...items]));
+}
+
+export function updateOrderStatus(orderId: string, status: Order['status']): void {
+  const orders = getOrders().map((order) => order.id === orderId ? { ...order, status } : order);
+  localStorage.setItem(KEYS.orders, JSON.stringify(orders));
+}
+
+export function deleteOrder(orderId: string): void {
+  const orders = getOrders();
+  localStorage.setItem(KEYS.orders, JSON.stringify(orders.map((order) =>
+    order.id === orderId && order.status === 'open' ? { ...order, deleted_at: new Date().toISOString() } : order
+  )));
+}
+
+export function restoreOrder(orderId: string): void {
+  const orders = getOrders();
+  localStorage.setItem(KEYS.orders, JSON.stringify(orders.map((order) =>
+    order.id === orderId ? { ...order, deleted_at: undefined } : order
+  )));
+}
+
+export function resetSalesData(): void {
+  localStorage.setItem(KEYS.orders, JSON.stringify([] as Order[]));
+  localStorage.setItem(KEYS.orderItems, JSON.stringify([] as OrderItem[]));
+}
+
+export function resetSettingsToDefaults(): void {
+  localStorage.setItem(KEYS.config, JSON.stringify(DEFAULT_CONFIG));
+  const defaultRoute: PrinterRoute = {
+    id: 'route-kasir', name: 'Kasir', transport: 'lan', address: DEFAULT_CONFIG.printer_ip,
+    port: DEFAULT_CONFIG.printer_port, paper_width_mm: DEFAULT_CONFIG.paper_width_mm,
+    cut_mode: DEFAULT_CONFIG.cut_mode, feed_lines: DEFAULT_CONFIG.feed_lines,
+    prints_receipt: true, category_ids: [], enabled: true, receipt_style: DEFAULT_ROUTE_RECEIPT_STYLE,
+  };
+  localStorage.setItem(KEYS.routes, JSON.stringify([defaultRoute]));
+}
+
 export function exportBackupJson(): string {
   initLocalDatabase();
   return JSON.stringify(
@@ -168,8 +257,37 @@ export function exportBackupJson(): string {
       printer_routes: getPrinterRoutes(),
       orders: getOrders(),
       order_items: JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[],
+      members: JSON.parse(localStorage.getItem(KEYS.members)!) as Member[],
+      users: getUsers(),
+      device_id: localStorage.getItem(KEYS.deviceId),
     },
     null,
     2
   );
+}
+
+export function importBackupJson(json: string): { products: number; orders: number } {
+  const backup = JSON.parse(json) as Partial<{
+    config: PosConfig; products: Product[]; categories: Category[]; printer_routes: PrinterRoute[];
+    orders: Order[]; order_items: OrderItem[]; members: Member[]; users: UserAccount[]; device_id: string;
+  }>;
+  if (!backup.config || !Array.isArray(backup.products) || !Array.isArray(backup.orders) || !Array.isArray(backup.order_items)) {
+    throw new Error('File bukan backup Lagota POS yang valid.');
+  }
+  if (!backup.products.every((product) => typeof product.name === 'string' && typeof product.category === 'string' && Number.isFinite(product.base_price))) {
+    throw new Error('Data menu di backup tidak valid.');
+  }
+  if (backup.categories && !Array.isArray(backup.categories)) throw new Error('Data kategori di backup tidak valid.');
+  if (backup.printer_routes && !Array.isArray(backup.printer_routes)) throw new Error('Data rute printer di backup tidak valid.');
+
+  localStorage.setItem(KEYS.config, JSON.stringify(backup.config));
+  localStorage.setItem(KEYS.products, JSON.stringify(backup.products));
+  localStorage.setItem(KEYS.categories, JSON.stringify(backup.categories ?? DEFAULT_CATEGORIES));
+  localStorage.setItem(KEYS.orders, JSON.stringify(backup.orders));
+  localStorage.setItem(KEYS.orderItems, JSON.stringify(backup.order_items));
+  localStorage.setItem(KEYS.members, JSON.stringify(backup.members ?? []));
+  if (backup.printer_routes) localStorage.setItem(KEYS.routes, JSON.stringify(backup.printer_routes));
+  if (backup.users?.length) localStorage.setItem(KEYS.users, JSON.stringify(backup.users));
+  if (backup.device_id) localStorage.setItem(KEYS.deviceId, backup.device_id);
+  return { products: backup.products.length, orders: backup.orders.length };
 }

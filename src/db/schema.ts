@@ -2,6 +2,38 @@ export type ProductCategory = string;
 
 export type PrinterTransport = 'lan' | 'bluetooth' | 'usb';
 export type CutMode = 'partial' | 'full';
+export type ReceiptAlignment = 'left' | 'center' | 'right';
+
+export interface TaxItem {
+  id: string;
+  name: string;
+  percent: number;
+  enabled: boolean;
+}
+
+export interface ReceiptSectionSettings {
+  align: ReceiptAlignment;
+  size: 1 | 2 | 3;
+  bold: boolean;
+  enabled: boolean;
+}
+
+export interface RouteReceiptSettings {
+  header: ReceiptSectionSettings;
+  order_info: ReceiptSectionSettings;
+  items: ReceiptSectionSettings;
+  totals: ReceiptSectionSettings;
+  footer: ReceiptSectionSettings;
+  show_item_price: boolean;
+}
+
+export interface PosTheme {
+  background: string;
+  surface: string;
+  navigation: string;
+  text: string;
+  accent: string;
+}
 
 export interface PosConfig {
   id: number;
@@ -18,6 +50,13 @@ export interface PosConfig {
   paper_width_mm: 58 | 80;
   cut_mode: CutMode;
   feed_lines: number;
+  taxes?: TaxItem[];
+  theme?: PosTheme;
+  app_logo?: string;
+  navbar_name?: string;
+  navbar_subtitle?: string;
+  navbar_logo?: string;
+  receipt_logo?: string;
 }
 
 export interface Product {
@@ -25,11 +64,20 @@ export interface Product {
   sku: string;
   name: string;
   category: ProductCategory;
+  category_type_id?: string;
   base_price: number;
   is_active: number;
+  image_data?: string;
 }
 
 export interface Category {
+  id: string;
+  name: string;
+  image_data?: string;
+  types?: CategoryType[];
+}
+
+export interface CategoryType {
   id: string;
   name: string;
 }
@@ -53,6 +101,8 @@ export interface PrinterRoute {
   feed_lines: number;
   prints_receipt: boolean;
   category_ids: string[];
+  enabled?: boolean;
+  receipt_style?: RouteReceiptSettings;
 }
 
 export interface Member {
@@ -73,8 +123,17 @@ export interface Order {
   payment_method: 'cash' | 'qris' | 'transfer';
   paid_amount: number;
   change_amount: number;
-  status: 'paid' | 'void';
+  status: 'open' | 'paid' | 'void';
   created_at: string;
+  deleted_at?: string;
+  cashier_user_id?: string;
+  cashier_username?: string;
+  cashier_name?: string;
+  paid_at?: string;
+  customer_name?: string;
+  waiter_name?: string;
+  reservation_name?: string;
+  taxes?: TaxItem[];
 }
 
 export interface OrderItem {
@@ -84,6 +143,7 @@ export interface OrderItem {
   product_name: string;
   category?: ProductCategory;
   variant_note: string;
+  note?: string;
   qty: number;
   unit_price: number;
   line_total: number;

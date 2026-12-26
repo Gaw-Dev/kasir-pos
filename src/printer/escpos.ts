@@ -1,4 +1,4 @@
-import type { CutMode, Order, OrderItem, PosConfig } from '../db/schema';
+import type { CutMode, Order, OrderItem, PosConfig, ReceiptSectionSettings, RouteReceiptSettings } from '../db/schema';
 
 const ESC = 0x1b;
 const GS = 0x1d;
@@ -11,6 +11,8 @@ export interface EscPosReceiptPayload {
   isReprint?: boolean;
   ticketTitle?: string;
   includeTotals?: boolean;
+  style?: RouteReceiptSettings;
+  logoRaster?: Uint8Array;
 }
 
 function encodeText(text: string): number[] {
@@ -37,8 +39,69 @@ function getCutBytes(mode: CutMode): number[] {
   return [GS, 0x56, mode === 'full' ? 0x00 : 0x01];
 }
 
+export async function rasterizeReceiptLogo(dataUrl: string, paperWidthMm: 58 | 80): Promise<Uint8Array | undefined> {
+  if (!dataUrl) return undefined;
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      const targetWidth = paperWidthMm === 58 ? 384 : 576;
+      const scale = Math.min(targetWidth / image.naturalWidth, 160 / image.naturalHeight, 1);
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) { resolve(undefined); return; }
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, width, height);
+      context.drawImage(image, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height).data;
+      const byteWidth = Math.ceil(width / 8);
+      const raster: number[] = [GS, 0x76, 0x30, 0x00, byteWidth & 0xff, (byteWidth >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff];
+      for (let y = 0; y < height; y++) {
+        for (let bx = 0; bx < byteWidth; bx++) {
+          let value = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const x = bx * 8 + bit;
+            if (x >= width) continue;
+            const offset = (y * width + x) * 4;
+            const luminance = (pixels[offset] * 299 + pixels[offset + 1] * 587 + pixels[offset + 2] * 114) / 1000;
+            if (luminance < 170 && pixels[offset + 3] > 40) value |= 0x80 >> bit;
+          }
+          raster.push(value);
+        }
+      }
+      raster.push(LF);
+      resolve(new Uint8Array(raster));
+    };
+    image.onerror = () => resolve(undefined);
+    image.src = dataUrl;
+  });
+}
+
+const DEFAULT_STYLE: RouteReceiptSettings = {
+  header: { align: 'center', size: 1, bold: true, enabled: true },
+  order_info: { align: 'left', size: 1, bold: false, enabled: true },
+  items: { align: 'left', size: 1, bold: false, enabled: true },
+  totals: { align: 'left', size: 1, bold: false, enabled: true },
+  footer: { align: 'center', size: 1, bold: false, enabled: true },
+  show_item_price: true,
+};
+
+function styleBytes(style: ReceiptSectionSettings): number[] {
+  const align = style.align === 'center' ? 1 : style.align === 'right' ? 2 : 0;
+  const scale = Math.max(1, Math.min(3, style.size)) - 1;
+  return [ESC, 0x61, align, ESC, 0x21, scale * 0x11, ESC, 0x45, style.bold ? 1 : 0];
+}
+
+function resetTextStyle(): number[] {
+  return [ESC, 0x61, 0x00, ESC, 0x21, 0x00, ESC, 0x45, 0x00];
+}
+
 export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
-  const { config, order, items, isReprint, ticketTitle, includeTotals = true } = payload;
+  const { config, order, items, isReprint, ticketTitle, includeTotals = true, logoRaster } = payload;
+  const style = payload.style ?? DEFAULT_STYLE;
   const cols = config.paper_width_mm === 58 ? 32 : 48;
   const line = '-'.repeat(cols);
   const bytes: number[] = [];
@@ -50,59 +113,64 @@ export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
   // Init / Reset printer (ESC @)
   bytes.push(ESC, 0x40);
 
-  // Center + Bold header
-  bytes.push(ESC, 0x61, 0x01, ESC, 0x45, 0x01);
-  pushLine(config.outlet_name);
-  bytes.push(ESC, 0x45, 0x00);
-  pushLine(config.outlet_address);
-  pushLine(config.receipt_header);
-  if (isReprint) {
-    pushLine('*** REPRINT ***');
+  if (style.header.enabled) {
+    bytes.push(...styleBytes(style.header));
+    if (logoRaster?.length) bytes.push(...logoRaster);
+    pushLine(config.outlet_name);
+    pushLine(config.outlet_address);
+    pushLine(config.receipt_header);
+    bytes.push(...resetTextStyle());
   }
-
-  // Left align
-  bytes.push(ESC, 0x61, 0x00);
-  pushLine(line);
-  pushLine(`No: ${order.order_number}`);
-  pushLine(`Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`);
-  if (ticketTitle) {
-    bytes.push(ESC, 0x45, 0x01);
-    pushLine(`*** ${ticketTitle.toUpperCase()} ***`);
-    bytes.push(ESC, 0x45, 0x00);
+  if (style.order_info.enabled) {
+    bytes.push(...styleBytes(style.order_info));
+    pushLine(line);
+    pushLine(`No: ${order.order_number}`);
+    pushLine(`Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`);
+    if (order.customer_name) pushLine(`Nama: ${order.customer_name}`);
+    if (order.waiter_name) pushLine(`Waiter: ${order.waiter_name}`);
+    if (order.reservation_name) pushLine(`Reservasi: ${order.reservation_name}`);
+    if (isReprint) pushLine('*** REPRINT ***');
+    if (ticketTitle) pushLine(`*** ${ticketTitle.toUpperCase()} ***`);
+    bytes.push(...resetTextStyle());
   }
-  pushLine(line);
-
-  for (const item of items) {
-    const label = `${item.qty}x ${item.product_name}`;
-    const totalStr = formatIdr(item.line_total);
-    pushLine(padLine(label, totalStr, cols));
-    if (item.variant_note) {
-      pushLine(`   (${item.variant_note})`);
+  if (style.items.enabled) {
+    bytes.push(...styleBytes(style.items));
+    pushLine(line);
+    for (const item of items) {
+      const label = `${item.qty}x ${item.product_name}`;
+      pushLine(style.show_item_price ? padLine(label, formatIdr(item.line_total), cols) : label);
+      if (item.variant_note && item.variant_note !== 'Standard') pushLine(`   (${item.variant_note})`);
+      if (item.note) pushLine(`   Catatan: ${item.note}`);
     }
+    bytes.push(...resetTextStyle());
   }
 
-  if (includeTotals) {
+  if (includeTotals && style.totals.enabled) {
+    bytes.push(...styleBytes(style.totals));
     pushLine(line);
     pushLine(padLine('Subtotal', formatIdr(order.subtotal), cols));
-    if (order.discount > 0) {
-      pushLine(padLine('Diskon', '-' + formatIdr(order.discount), cols));
-    }
-    if (order.tax > 0) {
-      pushLine(padLine('Pajak', formatIdr(order.tax), cols));
-    }
-
+    if (order.discount > 0) pushLine(padLine('Diskon', '-' + formatIdr(order.discount), cols));
+    if (order.taxes?.length) {
+      for (const tax of order.taxes.filter((entry) => entry.enabled)) {
+        pushLine(padLine(`${tax.name} (${tax.percent}%)`, formatIdr(Math.max(0, order.subtotal - order.discount) * tax.percent / 100), cols));
+      }
+    } else if (order.tax > 0) pushLine(padLine('Pajak', formatIdr(order.tax), cols));
     bytes.push(ESC, 0x45, 0x01);
     pushLine(padLine('TOTAL', formatIdr(order.total), cols));
     bytes.push(ESC, 0x45, 0x00);
-
-    pushLine(padLine(`Bayar (${order.payment_method.toUpperCase()})`, formatIdr(order.paid_amount), cols));
-    pushLine(padLine('Kembali', formatIdr(order.change_amount), cols));
+    if (order.status === 'paid') {
+      pushLine(padLine(`Bayar (${order.payment_method.toUpperCase()})`, formatIdr(order.paid_amount), cols));
+      pushLine(padLine('Kembali', formatIdr(order.change_amount), cols));
+    } else pushLine('BELUM DIBAYAR');
     pushLine(line);
+    bytes.push(...resetTextStyle());
   }
 
-  // Footer
-  bytes.push(ESC, 0x61, 0x01);
-  pushLine(config.receipt_footer);
+  if (style.footer.enabled) {
+    bytes.push(...styleBytes(style.footer));
+    pushLine(config.receipt_footer);
+    bytes.push(...resetTextStyle());
+  }
 
   // Feed kertas sebelum potong (ESC d n)
   const feed = Math.max(2, Math.min(8, config.feed_lines || 4));

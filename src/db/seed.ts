@@ -18,12 +18,12 @@ export const DEFAULT_CONFIG: PosConfig = {
 };
 
 export const SEED_PRODUCTS: Omit<Product, 'id'>[] = [
-  { sku: 'HC-01', name: 'Espresso / Americano Hot', category: 'hot_coffee', base_price: 20000, is_active: 1 },
-  { sku: 'IC-01', name: 'Iced Americano', category: 'iced_coffee', base_price: 23000, is_active: 1 },
-  { sku: 'BC-01', name: 'Filter Black Coffee', category: 'black_coffee', base_price: 26000, is_active: 1 },
-  { sku: 'FC-01', name: 'Caramel / Vanilla Coffee', category: 'flavored_coffee', base_price: 28000, is_active: 1 },
-  { sku: 'MK-01', name: 'Cafe Latte / Milk Drink', category: 'milk_drinks', base_price: 28000, is_active: 1 },
-  { sku: 'ST-01', name: 'Special Tea', category: 'special_teas', base_price: 22000, is_active: 1 },
-  { sku: 'B250-01', name: 'Bottled Coffee 250ml', category: 'bottled_250ml', base_price: 38000, is_active: 1 },
-  { sku: 'B1L-01', name: 'Bottled Coffee 1 Liter', category: 'bottled_1l', base_price: 115000, is_active: 1 },
+  { sku: 'MKN-01', name: 'Nasi Putih', category: 'makanan', category_type_id: 'nasi', base_price: 6000, is_active: 1 },
+  { sku: 'MKN-02', name: 'Lauk Pilihan', category: 'makanan', category_type_id: 'lauk', base_price: 15000, is_active: 1 },
+  { sku: 'MKN-03', name: 'Mie Goreng', category: 'makanan', category_type_id: 'mie', base_price: 18000, is_active: 1 },
+  { sku: 'MNM-01', name: 'Kopi', category: 'minuman', category_type_id: 'kopi', base_price: 15000, is_active: 1 },
+  { sku: 'MNM-02', name: 'Milk Drink', category: 'minuman', category_type_id: 'milk', base_price: 18000, is_active: 1 },
+  { sku: 'MNM-03', name: 'Minuman Non Kopi', category: 'minuman', category_type_id: 'non_kopi', base_price: 15000, is_active: 1 },
+  { sku: 'CMN-01', name: 'Gorengan', category: 'cemilan', category_type_id: 'gorengan', base_price: 10000, is_active: 1 },
+  { sku: 'CMN-02', name: 'Menu Bakar', category: 'cemilan', category_type_id: 'bakar', base_price: 15000, is_active: 1 },
 ];
