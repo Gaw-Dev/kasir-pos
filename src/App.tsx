@@ -27,6 +27,7 @@ import {
   setSessionUser,
   updateOrderStatus,
   updateOrderTransaction,
+  updateOrderItems,
 } from './db/storage';
 import { buildEscPosReceipt, buildEscPosTestCut, rasterizeReceiptLogo } from './printer/escpos';
 import { listPairedBluetoothDevices, printRawBytes, type PairedBluetoothDevice } from './printer/transport';
@@ -37,7 +38,10 @@ interface CartLine {
   variantNote: string;
   note: string;
   qty: number;
+  sent_qty_by_route?: Record<string, number>;
 }
+
+type ItemSendMode = 'pending' | 'all';
 
 type AdminSection = 'products' | 'categories' | 'printers' | 'users' | 'settings' | 'maintenance';
 type ReceiptSectionName = 'header' | 'order_info' | 'items' | 'totals' | 'footer';
@@ -90,6 +94,8 @@ export function App() {
   const [statusMsg, setStatusMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedBluetoothDevice[]>([]);
+  const [openBillPrint, setOpenBillPrint] = useState<{ orderId: string; routeIds: string[]; itemMode: ItemSendMode } | null>(null);
+  const [paymentPrint, setPaymentPrint] = useState<{ routeIds: string[]; itemMode: ItemSendMode } | null>(null);
 
   const [loginName, setLoginName] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -134,6 +140,12 @@ export function App() {
   const reportOrders = orders.filter((order) => order.cashier_user_id === session?.id && order.status === 'paid' && (!reportStart || new Date(order.paid_at ?? order.created_at) >= reportStart));
   const activeOrders = orders.filter((order) => !order.deleted_at);
   const deletedOpenBills = orders.filter((order) => order.deleted_at && order.status === 'open');
+  const openPrintOrder = openBillPrint ? orders.find((order) => order.id === openBillPrint.orderId) : undefined;
+  const openPrintItems = openPrintOrder ? getOrderItemsByOrderId(openPrintOrder.id) : [];
+  const openPrintRoutes = routes.filter((route) => route.enabled !== false
+    && (route.prints_receipt || openPrintItems.some((item) => route.category_ids.includes(getItemCategory(item)))));
+  const paymentPrintRoutes = routes.filter((route) => route.enabled !== false
+    && (route.prints_receipt || cart.some((line) => route.category_ids.includes(line.product.category))));
   const dailySales = orders.filter((order) => order.cashier_user_id === session?.id && order.status === 'paid' && new Date(order.paid_at ?? order.created_at) >= todayStart).reduce((sum, order) => sum + order.total, 0);
   const reportCashSales = reportOrders.filter((order) => order.payment_method === 'cash').reduce((sum, order) => sum + order.total, 0);
   const reportNonCashSales = reportOrders.filter((order) => order.payment_method !== 'cash').reduce((sum, order) => sum + order.total, 0);
@@ -294,12 +306,21 @@ export function App() {
     reader.readAsText(file);
   }
 
-  async function printOrder(order: Order, items: OrderItem[], isReprint = false, printMode: 'all' | 'receipt-only' = 'all') {
+  async function printOrder(order: Order, items: OrderItem[], isReprint = false, printMode: 'all' | 'receipt-only' = 'all', selectedRouteIds?: string[], itemMode: ItemSendMode = 'all') {
     const reports: string[] = [];
-    const destinations = routes.filter((route) => route.enabled !== false && (route.prints_receipt || (printMode === 'all' && items.some((item) => route.category_ids.includes(getItemCategory(item))))));
-    const usedRoutes = destinations.length ? destinations : routes.length ? [] : [initialRoute(config)];
+    let trackedItems = items;
+    const destinations = routes.filter((route) => route.enabled !== false
+      && (!selectedRouteIds || selectedRouteIds.includes(route.id))
+      && (route.prints_receipt || (printMode === 'all' && items.some((item) => route.category_ids.includes(getItemCategory(item))))));
+    const usedRoutes = destinations.length ? destinations : routes.length || selectedRouteIds ? [] : [initialRoute(config)];
     for (const route of usedRoutes) {
-      const stationItems = route.prints_receipt ? items : printMode === 'all' ? items.filter((item) => route.category_ids.includes(getItemCategory(item))) : [];
+      const stationItems = route.prints_receipt ? trackedItems : printMode === 'all'
+        ? trackedItems.filter((item) => route.category_ids.includes(getItemCategory(item))).map((item) => {
+          const pendingQty = Math.max(0, item.qty - (item.sent_qty_by_route?.[route.id] ?? 0));
+          const qty = itemMode === 'pending' ? pendingQty : item.qty;
+          return { ...item, qty, line_total: item.unit_price * qty };
+        }).filter((item) => item.qty > 0)
+        : [];
       if (!stationItems.length) continue;
       const routeConfig: PosConfig = {
         ...config,
@@ -319,11 +340,58 @@ export function App() {
       });
       const result = await printRawBytes(routeConfig, raw, route);
       reports.push(`${route.name}: ${result.message}`);
+      if (result.ok && !isReprint && !route.prints_receipt && printMode === 'all') {
+        trackedItems = trackedItems.map((item) => route.category_ids.includes(getItemCategory(item))
+          ? { ...item, sent_qty_by_route: { ...item.sent_qty_by_route, [route.id]: item.qty } }
+          : item);
+        updateOrderItems(order.id, trackedItems);
+      }
     }
     return reports.length ? reports.join(' | ') : 'Tidak ada rute printer yang cocok dengan kategori item.';
   }
 
-  async function checkout() {
+  function chooseOpenBillPrinters(order: Order) {
+    const items = getOrderItemsByOrderId(order.id);
+    const matchingRoutes = routes.filter((route) => route.enabled !== false
+      && (route.prints_receipt || items.some((item) => route.category_ids.includes(getItemCategory(item)))));
+    if (!matchingRoutes.length) {
+      setStatusMsg('Belum ada rute printer aktif yang cocok untuk bill ini. Periksa Admin > Rute bill.');
+      return;
+    }
+    setOpenBillPrint({ orderId: order.id, routeIds: matchingRoutes.map((route) => route.id), itemMode: 'pending' });
+  }
+
+  async function printOpenBillNow() {
+    if (!openBillPrint || !openBillPrint.routeIds.length || busy) return;
+    const order = orders.find((candidate) => candidate.id === openBillPrint.orderId);
+    if (!order) return;
+    setBusy(true);
+    try {
+      const result = await printOrder(order, getOrderItemsByOrderId(order.id), false, 'all', openBillPrint.routeIds, openBillPrint.itemMode);
+      setStatusMsg(`Open bill ${order.order_number} dicetak: ${result}`);
+      setOpenBillPrint(null);
+    } catch (error) {
+      setStatusMsg(`Bill gagal dicetak: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function checkout() {
+    if (!cart.length || busy) return;
+    if (paymentMethod === 'cash' && paidAmount < total) {
+      setStatusMsg('Nominal tunai kurang dari total.');
+      return;
+    }
+    if (!paymentPrintRoutes.length) {
+      setStatusMsg('Tidak ada rute printer aktif. Periksa Admin > Rute bill.');
+      return;
+    }
+    const primaryReceipt = paymentPrintRoutes.find((route) => route.prints_receipt) ?? paymentPrintRoutes[0];
+    setPaymentPrint({ routeIds: [primaryReceipt.id], itemMode: 'pending' });
+  }
+
+  async function processCheckout(selectedRouteIds: string[], itemMode: ItemSendMode) {
     if (!cart.length || busy) return;
     if (paymentMethod === 'cash' && paidAmount < total) {
       setStatusMsg('Nominal tunai kurang dari total.');
@@ -345,11 +413,13 @@ export function App() {
         id: `${orderId}-${index + 1}`, order_id: orderId, product_id: line.product.id,
         product_name: line.product.name, category: line.product.category, variant_note: line.variantNote, note: line.note,
         qty: line.qty, unit_price: line.product.base_price, line_total: line.product.base_price * line.qty,
+        sent_qty_by_route: line.sent_qty_by_route,
       }));
       if (activeBillId) updateOrderTransaction(order, items);
       else saveOrderTransaction(order, items);
       setOrders(getOrders());
-      const printReport = await printOrder(order, items, false, activeBillId ? 'receipt-only' : 'all');
+      const printReport = await printOrder(order, items, false, 'all', selectedRouteIds, itemMode);
+      setOrders(getOrders());
       setCart([]);
       setActiveBillId(null);
       setCustomerName(''); setWaiterName(''); setReservationName(''); setDiscountInput('0');
@@ -378,13 +448,13 @@ export function App() {
         id: `${orderId}-${index + 1}`, order_id: orderId, product_id: line.product.id,
         product_name: line.product.name, category: line.product.category, variant_note: line.variantNote, note: line.note,
         qty: line.qty, unit_price: line.product.base_price, line_total: line.product.base_price * line.qty,
+        sent_qty_by_route: line.sent_qty_by_route,
       }));
       if (activeBillId) updateOrderTransaction(order, items);
       else saveOrderTransaction(order, items);
       setOrders(getOrders()); setCart([]); setActiveBillId(null);
       setCustomerName(''); setWaiterName(''); setReservationName(''); setDiscountInput('0');
-      const printReport = await printOrder(order, items);
-      setStatusMsg(`Bill ${order.order_number} disimpan sebagai open bill. ${printReport}`);
+      setStatusMsg(`Bill ${order.order_number} disimpan sebagai open bill. Gunakan Cetak bill di Riwayat untuk memilih printer.`);
     } finally { setBusy(false); }
   }
 
@@ -396,7 +466,7 @@ export function App() {
         id: item.product_id, sku: '', name: item.product_name, category: item.category ?? '', base_price: item.unit_price, is_active: 1,
       };
       const key = `${item.id}-${Math.random().toString(36).slice(2, 5)}`;
-      return { key, product, variantNote: item.variant_note, note: item.note ?? '', qty: item.qty };
+      return { key, product, variantNote: item.variant_note, note: item.note ?? '', qty: item.qty, sent_qty_by_route: item.sent_qty_by_route };
     }));
     setCustomerName(order.customer_name ?? ''); setWaiterName(order.waiter_name ?? ''); setReservationName(order.reservation_name ?? '');
     setPaymentMethod(order.payment_method); setDiscountMode('amount'); setDiscountInput(String(order.discount));
@@ -682,7 +752,7 @@ export function App() {
               <div className="payment-fields"><label className="field-label">Metode pembayaran<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as typeof paymentMethod)}><option value="cash">Tunai</option><option value="qris">QRIS</option><option value="transfer">Transfer</option></select></label>
               {paymentMethod === 'cash' && <div className="cash-field"><label className="field-label">Uang diterima<input type="number" min="0" value={paidInput} onChange={(event) => setPaidInput(event.target.value)} /></label><div className="change-line"><span>Kembalian</span><strong>{formatIdr(changeAmount)}</strong></div></div>}
               </div></section>
-              <button className="primary checkout-button" disabled={!cart.length || busy} onClick={checkout}>{busy ? 'Memproses printer…' : activeBillId ? 'Selesaikan pembayaran' : 'Bayar & cetak semua bill'}<span>→</span></button>
+              <button className="primary checkout-button" disabled={!cart.length || busy} onClick={checkout}>{busy ? 'Memproses...' : activeBillId ? 'Selesaikan pembayaran' : 'Bayar & cetak bill'}<span>→</span></button>
               <button className="quiet wide open-bill-button" disabled={!cart.length || busy} onClick={saveOpenBill}>{activeBillId ? 'Simpan perubahan open bill' : 'Simpan sebagai open bill'}</button>
               <small className="print-hint">Open bill bisa dibuka lagi dari Riwayat. Stasiun terkait akan menerima tiket saat disimpan.</small>
             </aside>
@@ -690,7 +760,7 @@ export function App() {
         )}
 
         {tab === 'orders' && <div className="orders-page">
-          <section className="content-card"><div className="section-heading"><div><p className="eyebrow">TRANSAKSI LOKAL</p><h2>Order & open bill</h2></div></div><div className="table-wrap"><table><thead><tr><th>No. order / nama</th><th>Waktu</th><th>Status</th><th>Metode</th><th>Total</th><th>Aksi</th></tr></thead><tbody>{activeOrders.map((order) => <tr key={order.id}><td><strong>{order.order_number}</strong>{order.customer_name && <small className="table-sub">{order.customer_name}{order.reservation_name ? <> ? {order.reservation_name}</> : ''}</small>}</td><td>{new Date(order.created_at).toLocaleString('id-ID')}</td><td><span className={`status-badge ${order.status}`}>{order.status === 'open' ? 'Open bill' : order.status === 'void' ? 'Dibatalkan' : 'Lunas'}</span></td><td>{order.payment_method.toUpperCase()}</td><td>{formatIdr(order.total)}</td><td><div className="row-actions">{order.status === 'open' && <><button className="small-button" onClick={() => openBill(order)}>Buka / edit</button><button className="small-button danger" onClick={() => { if (!window.confirm(`Pindahkan open bill ${order.order_number} ke daftar pemulihan? Bill dapat dipulihkan selama 7 hari.`)) return; deleteOrder(order.id); setOrders(getOrders()); }}>Hapus</button></>}{order.status === 'paid' && <><button className="small-button" disabled={busy} onClick={() => reprint(order)}>Cetak ulang</button><button className="small-button danger" onClick={() => { if (!window.confirm(`Batalkan order ${order.order_number}?`)) return; updateOrderStatus(order.id, 'void'); setOrders(getOrders()); }}>Batalkan</button></>}</div></td></tr>)}</tbody></table></div>{!activeOrders.length && <div className="empty-state">Belum ada order aktif.</div>}</section>
+          <section className="content-card"><div className="section-heading"><div><p className="eyebrow">TRANSAKSI LOKAL</p><h2>Order & open bill</h2></div></div><div className="table-wrap"><table><thead><tr><th>No. order / nama</th><th>Waktu</th><th>Status</th><th>Metode</th><th>Total</th><th>Aksi</th></tr></thead><tbody>{activeOrders.map((order) => <tr key={order.id}><td><strong>{order.order_number}</strong>{order.customer_name && <small className="table-sub">{order.customer_name}{order.reservation_name ? <> - {order.reservation_name}</> : ''}</small>}</td><td>{new Date(order.created_at).toLocaleString('id-ID')}</td><td><span className={`status-badge ${order.status}`}>{order.status === 'open' ? 'Open bill' : order.status === 'void' ? 'Dibatalkan' : 'Lunas'}</span></td><td>{order.payment_method.toUpperCase()}</td><td>{formatIdr(order.total)}</td><td><div className="row-actions">{order.status === 'open' && <><button className="small-button" onClick={() => openBill(order)}>Buka / edit</button><button className="small-button" onClick={() => chooseOpenBillPrinters(order)}>Cetak bill</button><button className="small-button danger" onClick={() => { if (!window.confirm(`Pindahkan open bill ${order.order_number} ke daftar pemulihan? Bill dapat dipulihkan selama 7 hari.`)) return; deleteOrder(order.id); setOrders(getOrders()); }}>Hapus</button></>}{order.status === 'paid' && <><button className="small-button" disabled={busy} onClick={() => reprint(order)}>Cetak ulang</button><button className="small-button danger" onClick={() => { if (!window.confirm(`Batalkan order ${order.order_number}?`)) return; updateOrderStatus(order.id, 'void'); setOrders(getOrders()); }}>Batalkan</button></>}</div></td></tr>)}</tbody></table></div>{!activeOrders.length && <div className="empty-state">Belum ada order aktif.</div>}</section>
           <section className="content-card"><div className="section-heading"><div><p className="eyebrow">PEMULIHAN SEMENTARA</p><h2>Open bill terhapus</h2></div><span className="muted">Disimpan selama 7 hari</span></div>{deletedOpenBills.length ? <div className="table-wrap"><table><thead><tr><th>No. bill</th><th>Nama pemesan</th><th>Dihapus</th><th>Total</th><th>Aksi</th></tr></thead><tbody>{deletedOpenBills.map((order) => <tr key={order.id}><td><strong>{order.order_number}</strong></td><td>{order.customer_name || '-'}</td><td>{order.deleted_at ? new Date(order.deleted_at).toLocaleString('id-ID') : '-'}</td><td>{formatIdr(order.total)}</td><td><button className="small-button" onClick={() => { restoreOrder(order.id); setOrders(getOrders()); setStatusMsg(`Open bill ${order.order_number} dipulihkan.`); }}>Pulihkan bill</button></td></tr>)}</tbody></table></div> : <div className="empty-state">Tidak ada open bill yang menunggu pemulihan.</div>}<p className="muted admin-help">Bill yang sudah lewat 7 hari akan dihapus permanen otomatis beserta rincian itemnya.</p></section>
         </div>}
 
@@ -706,7 +776,7 @@ export function App() {
               {adminSection === 'printers' && (
                 <>
                   <div className="section-heading"><div><p className="eyebrow">CETAK SEKALI KIRIM</p><h2>Rute bill & printer</h2></div><button className="primary" onClick={addRoute}>+ Tambah stasiun</button></div>
-                  <p className="muted admin-help">Aktifkan hanya rute yang dipakai. Satu checkout mengirim struk kasir dan tiket kategori ke stasiun aktif. Atur lebar kertas, bagian bill, posisi, dan ukurannya untuk tiap rute.</p>
+                  <p className="muted admin-help">Saat bayar, pilih printer tujuan; default hanya satu printer kasir. Item kategori hanya dikirim ke rute yang dipilih dan bisa dibatasi ke item yang belum terkirim.</p>
                   <div className="route-list">{routes.map(renderPrinterRoute)}</div>
                 </>
               )}
@@ -743,6 +813,8 @@ export function App() {
             </section>
           </div>
         )}
+        {paymentPrint && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPaymentPrint(null); }}><section className="print-route-modal" role="dialog" aria-modal="true" aria-labelledby="payment-print-title"><div className="section-heading"><div><p className="eyebrow">PEMBAYARAN</p><h2 id="payment-print-title">Pilih printer bill</h2><small className="muted">Default hanya printer kasir. Status transaksi tetap dibayar walau printer gagal.</small></div><button className="quiet" onClick={() => setPaymentPrint(null)}>Tutup</button></div><label className="check-row print-select-all"><input type="checkbox" checked={paymentPrintRoutes.length > 0 && paymentPrint.routeIds.length === paymentPrintRoutes.length} onChange={(event) => setPaymentPrint({ ...paymentPrint, routeIds: event.target.checked ? paymentPrintRoutes.map((route) => route.id) : [] })} />Pilih semua printer yang cocok</label><div className="print-route-options">{paymentPrintRoutes.map((route) => <label className="print-route-option" key={route.id}><input type="checkbox" checked={paymentPrint.routeIds.includes(route.id)} onChange={(event) => setPaymentPrint({ ...paymentPrint, routeIds: event.target.checked ? [...paymentPrint.routeIds, route.id] : paymentPrint.routeIds.filter((id) => id !== route.id) })} /><span><strong>{route.name}</strong><small>{route.prints_receipt ? 'Bill kasir penuh' : categories.filter((category) => route.category_ids.includes(category.id)).map((category) => category.name).join(', ') || 'Tiket kategori'} | {route.paper_width_mm} mm | {route.transport.toUpperCase()}</small></span></label>)}</div><div className="send-mode-choice"><strong>Untuk printer kategori</strong><label><input type="radio" name="payment-item-send-mode" checked={paymentPrint.itemMode === 'pending'} onChange={() => setPaymentPrint({ ...paymentPrint, itemMode: 'pending' })} />Kirim tambahan yang belum terkirim</label><label><input type="radio" name="payment-item-send-mode" checked={paymentPrint.itemMode === 'all'} onChange={() => setPaymentPrint({ ...paymentPrint, itemMode: 'all' })} />Kirim seluruh item</label></div><div className="form-actions"><button className="quiet" onClick={() => setPaymentPrint(null)}>Batal</button><button className="primary" disabled={!paymentPrint.routeIds.length || busy} onClick={() => { const selection = paymentPrint; setPaymentPrint(null); void processCheckout(selection.routeIds, selection.itemMode); }}>Proses bayar & cetak</button></div></section></div>}
+        {openBillPrint && openPrintOrder && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpenBillPrint(null); }}><section className="print-route-modal" role="dialog" aria-modal="true" aria-labelledby="open-bill-print-title"><div className="section-heading"><div><p className="eyebrow">OPEN BILL</p><h2 id="open-bill-print-title">Pilih printer tujuan</h2><small className="muted">{openPrintOrder.order_number} - Status tetap open bill</small></div><button className="quiet" onClick={() => setOpenBillPrint(null)}>Tutup</button></div><label className="check-row print-select-all"><input type="checkbox" checked={openPrintRoutes.length > 0 && openBillPrint.routeIds.length === openPrintRoutes.length} onChange={(event) => setOpenBillPrint({ ...openBillPrint, routeIds: event.target.checked ? openPrintRoutes.map((route) => route.id) : [] })} />Pilih semua printer yang cocok</label><div className="send-mode-choice"><strong>Untuk printer kategori</strong><label><input type="radio" name="open-item-send-mode" checked={openBillPrint.itemMode === 'pending'} onChange={() => setOpenBillPrint({ ...openBillPrint, itemMode: 'pending' })} />Kirim tambahan yang belum terkirim</label><label><input type="radio" name="open-item-send-mode" checked={openBillPrint.itemMode === 'all'} onChange={() => setOpenBillPrint({ ...openBillPrint, itemMode: 'all' })} />Kirim seluruh item</label></div><div className="print-route-options">{openPrintRoutes.map((route) => <label className="print-route-option" key={route.id}><input type="checkbox" checked={openBillPrint.routeIds.includes(route.id)} onChange={(event) => setOpenBillPrint({ ...openBillPrint, routeIds: event.target.checked ? [...openBillPrint.routeIds, route.id] : openBillPrint.routeIds.filter((id) => id !== route.id) })} /><span><strong>{route.name}</strong><small>{route.prints_receipt ? 'Bill kasir penuh' : categories.filter((category) => route.category_ids.includes(category.id)).map((category) => category.name).join(', ') || 'Tiket kategori'} | {route.paper_width_mm} mm | {route.transport.toUpperCase()}</small></span></label>)}</div>{!openPrintRoutes.length && <p className="empty-state">Tidak ada rute aktif yang cocok untuk item bill ini.</p>}<div className="form-actions"><button className="quiet" onClick={() => setOpenBillPrint(null)}>Batal</button><button className="primary" disabled={busy || !openBillPrint.routeIds.length} onClick={() => void printOpenBillNow()}>{busy ? 'Mengirim ke printer...' : 'Cetak ke printer terpilih'}</button></div></section></div>}
       </main>
     </div>
   );

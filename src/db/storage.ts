@@ -194,6 +194,12 @@ export function getOrderItemsByOrderId(orderId: string): OrderItem[] {
   return all.filter((item) => item.order_id === orderId);
 }
 
+export function updateOrderItems(orderId: string, items: OrderItem[]): void {
+  const currentItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
+  const retainedItems = currentItems.filter((item) => item.order_id !== orderId);
+  localStorage.setItem(KEYS.orderItems, JSON.stringify([...retainedItems, ...items]));
+}
+
 export function saveOrderTransaction(order: Order, items: OrderItem[]): void {
   const orders = getOrders();
   const allItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
@@ -205,10 +211,8 @@ export function saveOrderTransaction(order: Order, items: OrderItem[]): void {
 
 export function updateOrderTransaction(order: Order, items: OrderItem[]): void {
   const orders = getOrders().map((candidate) => candidate.id === order.id ? order : candidate);
-  const currentItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
-  const retainedItems = currentItems.filter((item) => item.order_id !== order.id);
   localStorage.setItem(KEYS.orders, JSON.stringify(orders));
-  localStorage.setItem(KEYS.orderItems, JSON.stringify([...retainedItems, ...items]));
+  updateOrderItems(order.id, items);
 }
 
 export function updateOrderStatus(orderId: string, status: Order['status']): void {

@@ -325,3 +325,65 @@ td strong { color: var(--ink); font-size: 11px; }
 .report-downloads > strong {
   margin-right: 6px;
 }
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(18 22 18 / 58%);
+}
+
+.print-route-modal {
+  width: min(100%, 540px);
+  max-height: min(86vh, 760px);
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--line, #e5e1d9);
+  border-radius: 20px;
+  background: var(--paper, #fffefa);
+  color: var(--ink, #28251f);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 24%);
+}
+
+.print-select-all {
+  margin: 20px 0 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgb(49 93 70 / 8%);
+}
+
+.print-route-options {
+  display: grid;
+  gap: 8px;
+}
+
+.print-route-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e7e3dc;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.print-route-option input,
+.print-select-all input {
+  accent-color: var(--green, #315d46);
+}
+
+.print-route-option span {
+  display: grid;
+  gap: 4px;
+}
+
+.print-route-option small {
+  color: #78766f;
+}
+
+.print-route-modal .form-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}

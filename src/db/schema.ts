@@ -147,6 +147,7 @@ export interface OrderItem {
   qty: number;
   unit_price: number;
   line_total: number;
+  sent_qty_by_route?: Record<string, number>;
 }
 
 export const SQLITE_SCHEMA_SQL = `
