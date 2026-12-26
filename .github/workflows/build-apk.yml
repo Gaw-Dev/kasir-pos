@@ -13,11 +13,33 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 24 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: "26"
-          cache: "npm"
+          node-version: "24"
+
+      - name: Ensure Node >= 24 (nvm fallback)
+        shell: bash
+        run: |
+          CURRENT_MAJOR=$(node -v | sed -E 's/^v([0-9]+).*/\1/')
+          echo "Detected Node: $(node -v)"
+          if [ "$CURRENT_MAJOR" -lt 24 ]; then
+            export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+            if [ -s "$NVM_DIR/nvm.sh" ]; then
+              . "$NVM_DIR/nvm.sh"
+              nvm install 24
+              nvm use 24
+            else
+              curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+              . "$NVM_DIR/nvm.sh"
+              nvm install 24
+              nvm use 24
+            fi
+            echo "$(dirname "$(which node)")" >> "$GITHUB_PATH"
+          fi
+          which node
+          node -v
+          npm -v
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -26,7 +48,12 @@ jobs:
           java-version: "17"
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: Typecheck & build web
         run: |
@@ -34,7 +61,9 @@ jobs:
           npm run build
 
       - name: Sync Capacitor Android
-        run: npx cap sync android
+        run: |
+          node -v
+          npx cap sync android
 
       - name: Build Debug APK
         working-directory: android
