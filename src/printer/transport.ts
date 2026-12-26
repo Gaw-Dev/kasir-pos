@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import type { PosConfig } from '../db/schema';
+import type { PosConfig, PrinterRoute } from '../db/schema';
 import { buildEscPosTestCut } from './escpos';
 
 export interface PrintResult {
@@ -18,9 +18,23 @@ interface EscPosPrinterPlugin {
     macAddress: string;
     base64Data: string;
   }): Promise<PrintResult>;
+  listBluetoothDevices(): Promise<{ devices: PairedBluetoothDevice[] }>;
+}
+
+export interface PairedBluetoothDevice {
+  name: string;
+  address: string;
 }
 
 const EscPosPrinter = registerPlugin<EscPosPrinterPlugin>('EscPosPrinter');
+
+export async function listPairedBluetoothDevices(): Promise<PairedBluetoothDevice[]> {
+  if (!Capacitor.isNativePlatform()) {
+    throw new Error('Daftar printer Bluetooth tersedia di aplikasi Android. Pasangkan printer melalui pengaturan Bluetooth HP.');
+  }
+  const result = await EscPosPrinter.listBluetoothDevices();
+  return result.devices;
+}
 
 function uint8ToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -38,7 +52,8 @@ function uint8ToBase64(bytes: Uint8Array): string {
 
 export async function printRawBytes(
   config: PosConfig,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  route?: PrinterRoute
 ): Promise<PrintResult> {
   if (!Capacitor.isNativePlatform()) {
     return {
@@ -48,20 +63,23 @@ export async function printRawBytes(
   }
 
   const base64Data = uint8ToBase64(bytes);
+  const transport = route?.transport ?? config.printer_transport;
+  const address = route?.address ?? config.printer_ip;
+  const port = route?.port ?? config.printer_port;
 
   try {
-    if (config.printer_transport === 'lan') {
+    if (transport === 'lan') {
       return await EscPosPrinter.printTcp({
-        host: config.printer_ip.trim(),
-        port: config.printer_port || 9100,
+        host: address.trim(),
+        port: port || 9100,
         base64Data,
         timeoutMs: 4000,
       });
     }
 
-    if (config.printer_transport === 'bluetooth') {
+    if (transport === 'bluetooth') {
       return await EscPosPrinter.printBluetooth({
-        macAddress: config.printer_ip.trim(),
+        macAddress: address.trim(),
         base64Data,
       });
     }

@@ -9,6 +9,8 @@ export interface EscPosReceiptPayload {
   order: Order;
   items: OrderItem[];
   isReprint?: boolean;
+  ticketTitle?: string;
+  includeTotals?: boolean;
 }
 
 function encodeText(text: string): number[] {
@@ -36,7 +38,7 @@ function getCutBytes(mode: CutMode): number[] {
 }
 
 export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
-  const { config, order, items, isReprint } = payload;
+  const { config, order, items, isReprint, ticketTitle, includeTotals = true } = payload;
   const cols = config.paper_width_mm === 58 ? 32 : 48;
   const line = '-'.repeat(cols);
   const bytes: number[] = [];
@@ -63,6 +65,11 @@ export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
   pushLine(line);
   pushLine(`No: ${order.order_number}`);
   pushLine(`Tgl: ${new Date(order.created_at).toLocaleString('id-ID')}`);
+  if (ticketTitle) {
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(`*** ${ticketTitle.toUpperCase()} ***`);
+    bytes.push(ESC, 0x45, 0x00);
+  }
   pushLine(line);
 
   for (const item of items) {
@@ -74,22 +81,24 @@ export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
     }
   }
 
-  pushLine(line);
-  pushLine(padLine('Subtotal', formatIdr(order.subtotal), cols));
-  if (order.discount > 0) {
-    pushLine(padLine('Diskon', '-' + formatIdr(order.discount), cols));
-  }
-  if (order.tax > 0) {
-    pushLine(padLine('Pajak', formatIdr(order.tax), cols));
-  }
+  if (includeTotals) {
+    pushLine(line);
+    pushLine(padLine('Subtotal', formatIdr(order.subtotal), cols));
+    if (order.discount > 0) {
+      pushLine(padLine('Diskon', '-' + formatIdr(order.discount), cols));
+    }
+    if (order.tax > 0) {
+      pushLine(padLine('Pajak', formatIdr(order.tax), cols));
+    }
 
-  bytes.push(ESC, 0x45, 0x01);
-  pushLine(padLine('TOTAL', formatIdr(order.total), cols));
-  bytes.push(ESC, 0x45, 0x00);
+    bytes.push(ESC, 0x45, 0x01);
+    pushLine(padLine('TOTAL', formatIdr(order.total), cols));
+    bytes.push(ESC, 0x45, 0x00);
 
-  pushLine(padLine(`Bayar (${order.payment_method.toUpperCase()})`, formatIdr(order.paid_amount), cols));
-  pushLine(padLine('Kembali', formatIdr(order.change_amount), cols));
-  pushLine(line);
+    pushLine(padLine(`Bayar (${order.payment_method.toUpperCase()})`, formatIdr(order.paid_amount), cols));
+    pushLine(padLine('Kembali', formatIdr(order.change_amount), cols));
+    pushLine(line);
+  }
 
   // Footer
   bytes.push(ESC, 0x61, 0x01);

@@ -10,6 +10,7 @@ import android.os.Build;
 import android.util.Base64;
 
 import com.getcapacitor.JSObject;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -93,6 +94,53 @@ public class EscPosPrinterPlugin extends Plugin {
         }
 
         executeBluetoothPrint(call, mac, base64Data);
+    }
+
+    @PluginMethod
+    public void listBluetoothDevices(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermissions()) {
+            requestPermissionForAlias("bluetooth", call, "bluetoothListPermissionCallback");
+            return;
+        }
+        resolveBluetoothDevices(call);
+    }
+
+    @PermissionCallback
+    private void bluetoothListPermissionCallback(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !hasBluetoothPermissions()) {
+            call.reject("Izin Bluetooth ditolak; izinkan akses perangkat terdekat untuk memilih printer.");
+            return;
+        }
+        resolveBluetoothDevices(call);
+    }
+
+    private void resolveBluetoothDevices(PluginCall call) {
+        try {
+            BluetoothAdapter adapter = resolveBluetoothAdapter();
+            if (adapter == null) {
+                call.reject("Perangkat tidak punya Bluetooth");
+                return;
+            }
+            if (!adapter.isEnabled()) {
+                call.reject("Aktifkan Bluetooth HP terlebih dahulu");
+                return;
+            }
+
+            JSArray devices = new JSArray();
+            for (BluetoothDevice device : adapter.getBondedDevices()) {
+                JSObject entry = new JSObject();
+                entry.put("name", device.getName() == null ? "Printer Bluetooth" : device.getName());
+                entry.put("address", device.getAddress());
+                devices.put(entry);
+            }
+            JSObject result = new JSObject();
+            result.put("devices", devices);
+            call.resolve(result);
+        } catch (SecurityException e) {
+            call.reject("Izin Bluetooth kurang: " + e.getMessage());
+        } catch (Exception e) {
+            call.reject("Gagal membaca perangkat Bluetooth: " + e.getMessage());
+        }
     }
 
     @PermissionCallback

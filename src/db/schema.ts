@@ -1,12 +1,4 @@
-export type ProductCategory =
-  | 'hot_coffee'
-  | 'iced_coffee'
-  | 'black_coffee'
-  | 'flavored_coffee'
-  | 'milk_drinks'
-  | 'special_teas'
-  | 'bottled_250ml'
-  | 'bottled_1l';
+export type ProductCategory = string;
 
 export type PrinterTransport = 'lan' | 'bluetooth' | 'usb';
 export type CutMode = 'partial' | 'full';
@@ -37,6 +29,32 @@ export interface Product {
   is_active: number;
 }
 
+export interface Category {
+  id: string;
+  name: string;
+}
+
+export interface UserAccount {
+  id: string;
+  username: string;
+  display_name: string;
+  password: string;
+  role: 'admin' | 'cashier';
+}
+
+export interface PrinterRoute {
+  id: string;
+  name: string;
+  transport: Exclude<PrinterTransport, 'usb'>;
+  address: string;
+  port: number;
+  paper_width_mm: 58 | 80;
+  cut_mode: CutMode;
+  feed_lines: number;
+  prints_receipt: boolean;
+  category_ids: string[];
+}
+
 export interface Member {
   id: number;
   name: string;
@@ -64,6 +82,7 @@ export interface OrderItem {
   order_id: string;
   product_id: number;
   product_name: string;
+  category?: ProductCategory;
   variant_note: string;
   qty: number;
   unit_price: number;
