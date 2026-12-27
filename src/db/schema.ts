@@ -35,6 +35,46 @@ export interface PosTheme {
   accent: string;
 }
 
+export interface UiLabels {
+  nav_workspace: string;
+  nav_pos: string;
+  nav_orders: string;
+  nav_report: string;
+  nav_admin: string;
+  pos_title: string;
+  pos_menu_eyebrow: string;
+  pos_menu_heading: string;
+  pos_cart_eyebrow: string;
+  pos_cart_heading: string;
+  pos_temp_heading: string;
+  pos_pay_button: string;
+  pos_open_bill_button: string;
+  orders_title: string;
+  orders_eyebrow: string;
+  orders_heading: string;
+  orders_deleted_eyebrow: string;
+  orders_deleted_heading: string;
+  report_title: string;
+  report_eyebrow: string;
+  report_heading: string;
+  admin_title: string;
+  storage_name: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  unit: string;
+  stock: number;
+  min_stock: number;
+  updated_at?: string;
+}
+
+export interface RecipeIngredient {
+  item_id: string;
+  qty_used: number;
+}
+
 export interface PosConfig {
   id: number;
   outlet_name: string;
@@ -57,6 +97,7 @@ export interface PosConfig {
   navbar_subtitle?: string;
   navbar_logo?: string;
   receipt_logo?: string;
+  ui_labels?: UiLabels;
 }
 
 export interface Product {
@@ -68,6 +109,7 @@ export interface Product {
   base_price: number;
   is_active: number;
   image_data?: string;
+  recipe?: RecipeIngredient[];
 }
 
 export interface Category {
@@ -134,6 +176,7 @@ export interface Order {
   waiter_name?: string;
   reservation_name?: string;
   taxes?: TaxItem[];
+  stock_deducted?: boolean;
 }
 
 export interface OrderItem {

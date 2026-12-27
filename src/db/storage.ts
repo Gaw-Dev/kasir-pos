@@ -1,4 +1,4 @@
-import type { Category, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UserAccount } from './schema';
+import type { Category, InventoryItem, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UiLabels, UserAccount } from './schema';
 import { DEFAULT_CONFIG, SEED_PRODUCTS } from './seed';
 
 const KEYS = {
@@ -12,6 +12,33 @@ const KEYS = {
   users: 'lagota_pos_users_v1',
   routes: 'lagota_pos_printer_routes_v1',
   session: 'lagota_pos_session_v1',
+  inventory: 'lagota_pos_inventory_v1',
+};
+
+export const DEFAULT_UI_LABELS: UiLabels = {
+  nav_workspace: 'WORKSPACE',
+  nav_pos: 'Kasir',
+  nav_orders: 'Riwayat order',
+  nav_report: 'Rekap penjualan',
+  nav_admin: 'Admin',
+  pos_title: 'Kasir',
+  pos_menu_eyebrow: 'MENU',
+  pos_menu_heading: 'Pilih pesanan',
+  pos_cart_eyebrow: 'TRANSAKSI BARU',
+  pos_cart_heading: 'Keranjang',
+  pos_temp_heading: 'Tambahan sementara',
+  pos_pay_button: 'Bayar & cetak bill',
+  pos_open_bill_button: 'Simpan sebagai open bill',
+  orders_title: 'Riwayat order',
+  orders_eyebrow: 'TRANSAKSI LOKAL',
+  orders_heading: 'Order & open bill',
+  orders_deleted_eyebrow: 'PEMULIHAN SEMENTARA',
+  orders_deleted_heading: 'Open bill terhapus',
+  report_title: 'Rekap penjualan',
+  report_eyebrow: 'LAPORAN PENJUALAN',
+  report_heading: 'Rekap penjualan',
+  admin_title: 'Panel admin',
+  storage_name: 'Gudang / Stok',
 };
 
 const DEFAULT_CATEGORIES: Category[] = [
@@ -42,7 +69,7 @@ export function getDeviceId(): string {
 
 export function initLocalDatabase(): void {
   if (!localStorage.getItem(KEYS.config)) {
-    localStorage.setItem(KEYS.config, JSON.stringify(DEFAULT_CONFIG));
+    localStorage.setItem(KEYS.config, JSON.stringify({ ...DEFAULT_CONFIG, ui_labels: DEFAULT_UI_LABELS }));
   }
   if (!localStorage.getItem(KEYS.products)) {
     const seeded: Product[] = SEED_PRODUCTS.map((p, idx) => ({ ...p, id: idx + 1 }));
@@ -59,6 +86,9 @@ export function initLocalDatabase(): void {
   }
   if (!localStorage.getItem(KEYS.categories)) {
     localStorage.setItem(KEYS.categories, JSON.stringify(DEFAULT_CATEGORIES));
+  }
+  if (!localStorage.getItem(KEYS.inventory)) {
+    localStorage.setItem(KEYS.inventory, JSON.stringify([] as InventoryItem[]));
   }
   if (!localStorage.getItem(KEYS.users)) {
     const initialAdmin: UserAccount[] = [{
@@ -103,6 +133,7 @@ export function getConfig(): PosConfig {
   stored.navbar_subtitle ??= 'Cafe POS';
   stored.navbar_logo ??= stored.app_logo;
   stored.receipt_logo ??= '';
+  stored.ui_labels = { ...DEFAULT_UI_LABELS, ...(stored.ui_labels ?? {}) };
   return stored;
 }
 
@@ -112,11 +143,53 @@ export function saveConfig(cfg: PosConfig): void {
 
 export function getProducts(): Product[] {
   initLocalDatabase();
-  return JSON.parse(localStorage.getItem(KEYS.products)!) as Product[];
+  const products = JSON.parse(localStorage.getItem(KEYS.products)!) as Product[];
+  return products.map((product) => ({ ...product, recipe: product.recipe ?? [] }));
 }
 
 export function saveProducts(products: Product[]): void {
   localStorage.setItem(KEYS.products, JSON.stringify(products));
+}
+
+export function getInventory(): InventoryItem[] {
+  initLocalDatabase();
+  return JSON.parse(localStorage.getItem(KEYS.inventory)!) as InventoryItem[];
+}
+
+export function saveInventory(items: InventoryItem[]): void {
+  localStorage.setItem(KEYS.inventory, JSON.stringify(items));
+}
+
+export function adjustInventoryForOrderItems(items: OrderItem[], direction: 'deduct' | 'restore'): { updated: InventoryItem[]; lowStock: InventoryItem[] } {
+  const products = getProducts();
+  const current = getInventory();
+  if (!current.length) return { updated: current, lowStock: [] };
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const deltaByItemId = new Map<string, number>();
+
+  for (const orderItem of items) {
+    const product = productMap.get(orderItem.product_id);
+    if (!product?.recipe?.length) continue;
+    for (const ingredient of product.recipe) {
+      if (!ingredient.item_id || ingredient.qty_used <= 0) continue;
+      const amount = ingredient.qty_used * orderItem.qty * (direction === 'deduct' ? -1 : 1);
+      deltaByItemId.set(ingredient.item_id, (deltaByItemId.get(ingredient.item_id) ?? 0) + amount);
+    }
+  }
+
+  if (!deltaByItemId.size) return { updated: current, lowStock: [] };
+
+  const now = new Date().toISOString();
+  const updated = current.map((inv) => {
+    const delta = deltaByItemId.get(inv.id);
+    if (!delta) return inv;
+    const nextStock = Math.round((inv.stock + delta) * 1000) / 1000;
+    return { ...inv, stock: nextStock, updated_at: now };
+  });
+  saveInventory(updated);
+
+  const lowStock = updated.filter((inv) => deltaByItemId.has(inv.id) && inv.stock <= inv.min_stock);
+  return { updated, lowStock };
 }
 
 export function getCategories(): Category[] {
@@ -240,7 +313,7 @@ export function resetSalesData(): void {
 }
 
 export function resetSettingsToDefaults(): void {
-  localStorage.setItem(KEYS.config, JSON.stringify(DEFAULT_CONFIG));
+  localStorage.setItem(KEYS.config, JSON.stringify({ ...DEFAULT_CONFIG, ui_labels: DEFAULT_UI_LABELS }));
   const defaultRoute: PrinterRoute = {
     id: 'route-kasir', name: 'Kasir', transport: 'lan', address: DEFAULT_CONFIG.printer_ip,
     port: DEFAULT_CONFIG.printer_port, paper_width_mm: DEFAULT_CONFIG.paper_width_mm,
@@ -258,6 +331,7 @@ export function exportBackupJson(): string {
       config: getConfig(),
       products: getProducts(),
       categories: getCategories(),
+      inventory: getInventory(),
       printer_routes: getPrinterRoutes(),
       orders: getOrders(),
       order_items: JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[],
@@ -272,7 +346,7 @@ export function exportBackupJson(): string {
 
 export function importBackupJson(json: string): { products: number; orders: number } {
   const backup = JSON.parse(json) as Partial<{
-    config: PosConfig; products: Product[]; categories: Category[]; printer_routes: PrinterRoute[];
+    config: PosConfig; products: Product[]; categories: Category[]; inventory: InventoryItem[]; printer_routes: PrinterRoute[];
     orders: Order[]; order_items: OrderItem[]; members: Member[]; users: UserAccount[]; device_id: string;
   }>;
   if (!backup.config || !Array.isArray(backup.products) || !Array.isArray(backup.orders) || !Array.isArray(backup.order_items)) {
@@ -282,11 +356,13 @@ export function importBackupJson(json: string): { products: number; orders: numb
     throw new Error('Data menu di backup tidak valid.');
   }
   if (backup.categories && !Array.isArray(backup.categories)) throw new Error('Data kategori di backup tidak valid.');
+  if (backup.inventory && !Array.isArray(backup.inventory)) throw new Error('Data gudang di backup tidak valid.');
   if (backup.printer_routes && !Array.isArray(backup.printer_routes)) throw new Error('Data rute printer di backup tidak valid.');
 
   localStorage.setItem(KEYS.config, JSON.stringify(backup.config));
   localStorage.setItem(KEYS.products, JSON.stringify(backup.products));
   localStorage.setItem(KEYS.categories, JSON.stringify(backup.categories ?? DEFAULT_CATEGORIES));
+  localStorage.setItem(KEYS.inventory, JSON.stringify(backup.inventory ?? []));
   localStorage.setItem(KEYS.orders, JSON.stringify(backup.orders));
   localStorage.setItem(KEYS.orderItems, JSON.stringify(backup.order_items));
   localStorage.setItem(KEYS.members, JSON.stringify(backup.members ?? []));

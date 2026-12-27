@@ -407,3 +407,84 @@ td strong { color: var(--ink); font-size: 11px; }
 .send-mode-choice input {
   accent-color: var(--green, #315d46);
 }
+
+.recipe-box {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed #d7d4ca;
+  border-radius: 10px;
+  background: #fff;
+}
+.recipe-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.recipe-box-head strong {
+  font-size: 11px;
+}
+.recipe-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(80px, .7fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.recipe-row select,
+.recipe-row input {
+  width: 100%;
+  border: 1px solid #ddd9d0;
+  border-radius: 8px;
+  padding: 8px 9px;
+  font-size: 10px;
+  background: #fff;
+}
+.stock-badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 99px;
+  font-size: 9px;
+  font-weight: 700;
+  color: #315d46;
+  background: #e6f0e6;
+}
+.stock-badge.low {
+  color: #a54238;
+  background: #f7e8e5;
+}
+.stock-adjust {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.labels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.labels-grid label {
+  display: grid;
+  gap: 5px;
+  color: #615e56;
+  font-size: 11px;
+  font-weight: 700;
+}
+.labels-grid input {
+  width: 100%;
+  border: 1px solid #ddd9d0;
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: #fff;
+  font-size: 11px;
+}
+@media (max-width: 650px) {
+  .labels-grid {
+    grid-template-columns: 1fr;
+  }
+  .recipe-row {
+    grid-template-columns: 1fr 90px auto;
+  }
+}
