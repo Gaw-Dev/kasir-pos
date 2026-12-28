@@ -210,6 +210,10 @@ export function getConfig(): PosConfig {
       ? [{ id: 'tax-legacy', name: 'Pajak', percent: stored.tax_percent, enabled: true }]
       : [];
   }
+  stored.tax_profiles ??= stored.taxes.length
+    ? [{ id: 'profile-default', name: 'Paket default', items: stored.taxes, enabled: true }]
+    : [];
+  stored.active_tax_profile_id ??= stored.tax_profiles[0]?.id ?? '';
   stored.theme ??= { background: '#f5f3ee', surface: '#fffefa', navigation: '#243c2e', text: '#28251f', accent: '#315d46' };
   stored.app_logo ??= '';
   stored.navbar_name ??= 'Lagota';

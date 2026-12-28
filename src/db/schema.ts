@@ -108,6 +108,15 @@ export interface PosConfig {
   navbar_logo?: string;
   receipt_logo?: string;
   ui_labels?: UiLabels;
+  tax_profiles?: TaxProfile[];
+  active_tax_profile_id?: string;
+}
+
+export interface TaxProfile {
+  id: string;
+  name: string;
+  items: TaxItem[];
+  enabled?: boolean;
 }
 
 export interface Product {
