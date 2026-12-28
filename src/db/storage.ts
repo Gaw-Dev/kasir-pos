@@ -1,5 +1,63 @@
-import type { Category, InventoryItem, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UiLabels, UserAccount } from './schema';
+// src/db/storage.ts
+import type { Category, InventoryItem, LanSyncSnapshot, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UiLabels, UserAccount } from './schema';
 import { DEFAULT_CONFIG, SEED_PRODUCTS } from './seed';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+
+interface FileExportPluginBridge {
+  saveToDownloads(options: {
+    fileName: string;
+    mimeType: string;
+    base64Data: string;
+  }): Promise<{ ok: boolean; path?: string; uri?: string }>;
+  shareUri(options: {
+    uri: string;
+    mimeType?: string;
+    title?: string;
+  }): Promise<{ ok: boolean }>;
+}
+
+const FileExport = registerPlugin<FileExportPluginBridge>('FileExport');
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+export async function exportBytesToFile(params: {
+  fileName: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  openShareSheet?: boolean;
+}): Promise<{ ok: boolean; locationLabel: string; uri?: string }> {
+  const { fileName, mimeType, bytes, openShareSheet = false } = params;
+
+  if (Capacitor.isNativePlatform()) {
+    const base64Data = bytesToBase64(bytes);
+    const res = await FileExport.saveToDownloads({ fileName, mimeType, base64Data });
+    if (openShareSheet && res.uri) {
+      await FileExport.shareUri({ uri: res.uri, mimeType, title: fileName });
+    }
+    return {
+      ok: Boolean(res.ok),
+      locationLabel: res.path ?? `Download/LagotaPOS/${fileName}`,
+      uri: res.uri,
+    };
+  }
+
+  const blob = new Blob([bytes as unknown as BlobPart], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+  return { ok: true, locationLabel: fileName };
+}
 
 const KEYS = {
   config: 'lagota_pos_config_v1',
@@ -342,6 +400,96 @@ export function exportBackupJson(): string {
     null,
     2
   );
+}
+
+export interface ParsedBackup {
+  config?: PosConfig;
+  products?: Product[];
+  categories?: Category[];
+  routes?: PrinterRoute[];
+  users?: UserAccount[];
+  inventory?: InventoryItem[];
+  orders?: Order[];
+  order_items?: OrderItem[] | Record<string, OrderItem[]>;
+}
+
+export function mergeOrdersAndInventoryFromBackup(backupJson: string): {
+  mergedOrders: number;
+  mergedInventory: number;
+} {
+  const incoming = JSON.parse(backupJson) as ParsedBackup;
+  const currentOrders = getOrders();
+  const orderMap = new Map<string, Order>(currentOrders.map((o) => [o.id, o]));
+
+  let mergedOrders = 0;
+  for (const order of incoming.orders ?? []) {
+    const existing = orderMap.get(order.id);
+    const incomingTime = new Date(order.paid_at ?? order.created_at).getTime();
+    const existingTime = existing ? new Date(existing.paid_at ?? existing.created_at).getTime() : -1;
+    if (!existing || incomingTime >= existingTime) {
+      orderMap.set(order.id, order);
+      mergedOrders += 1;
+    }
+  }
+
+  localStorage.setItem(KEYS.orders, JSON.stringify(Array.from(orderMap.values())));
+
+  if (Array.isArray(incoming.order_items)) {
+    const grouped = new Map<string, OrderItem[]>();
+    for (const item of incoming.order_items) {
+      const bucket = grouped.get(item.order_id) ?? [];
+      bucket.push(item);
+      grouped.set(item.order_id, bucket);
+    }
+    for (const [orderId, items] of grouped.entries()) {
+      if (items.length) updateOrderItems(orderId, items);
+    }
+  } else if (incoming.order_items) {
+    for (const [orderId, items] of Object.entries(incoming.order_items)) {
+      if (Array.isArray(items) && items.length) {
+        updateOrderItems(orderId, items);
+      }
+    }
+  }
+
+  const currentInv = getInventory();
+  const invMap = new Map<string, InventoryItem>(currentInv.map((i) => [i.id, i]));
+  let mergedInventory = 0;
+  for (const item of incoming.inventory ?? []) {
+    const existing = invMap.get(item.id);
+    const incomingTs = new Date(item.updated_at ?? 0).getTime();
+    const existingTs = existing ? new Date(existing.updated_at ?? 0).getTime() : -1;
+    if (!existing || incomingTs >= existingTs) {
+      invMap.set(item.id, item);
+      mergedInventory += 1;
+    }
+  }
+  saveInventory(Array.from(invMap.values()));
+
+  return { mergedOrders, mergedInventory };
+}
+
+export async function pullLanSnapshot(baseUrl: string, pin: string): Promise<LanSyncSnapshot> {
+  const url = `${baseUrl.trim().replace(/\/+$/, '')}/api/sync/snapshot`;
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { 'X-Sync-Pin': pin.trim() },
+  });
+  if (!res.ok) throw new Error(`Gagal tarik snapshot (${res.status})`);
+  return (await res.json()) as LanSyncSnapshot;
+}
+
+export async function pushLanSnapshot(baseUrl: string, pin: string, payload: LanSyncSnapshot): Promise<void> {
+  const url = `${baseUrl.trim().replace(/\/+$/, '')}/api/sync/push`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Sync-Pin': pin.trim(),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`Gagal kirim data (${res.status})`);
 }
 
 export function importBackupJson(json: string): { products: number; orders: number } {

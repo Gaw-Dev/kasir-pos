@@ -1,3 +1,4 @@
+// src/App.tsx
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import type {
   Category,
@@ -47,6 +48,7 @@ import {
   updateOrderItems,
   updateOrderStatus,
   updateOrderTransaction,
+  exportBytesToFile,
 } from './db/storage';
 import { buildEscPosReceipt, buildEscPosTestCut, rasterizeReceiptLogo } from './printer/escpos';
 import { listPairedBluetoothDevices, printRawBytes, type PairedBluetoothDevice } from './printer/transport';
@@ -94,13 +96,8 @@ function initialRoute(config: PosConfig): PrinterRoute {
 }
 
 export function App() {
-  const [boot] = useState(() => {
-    initLocalDatabase();
-    return true;
-  });
-  void boot;
-
   useEffect(() => {
+    initLocalDatabase();
     const cleanupTimer = window.setInterval(() => setOrders(getOrders()), 60_000);
     return () => window.clearInterval(cleanupTimer);
   }, []);
@@ -206,7 +203,7 @@ export function App() {
   const reportCashSales = reportOrders.filter((order) => order.payment_method === 'cash').reduce((sum, order) => sum + order.total, 0);
   const reportNonCashSales = reportOrders.filter((order) => order.payment_method !== 'cash').reduce((sum, order) => sum + order.total, 0);
 
-  function downloadSalesReport(period: 'today' | 'week' | 'month') {
+  async function downloadSalesReport(period: 'today' | 'week' | 'month') {
     const cashier = session;
     if (!cashier) return;
     const start = new Date();
@@ -214,7 +211,10 @@ export function App() {
     if (period === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
     if (period === 'month') start.setDate(1);
     const periodOrders = orders.filter(
-      (order) => order.cashier_user_id === cashier.id && order.status === 'paid' && new Date(order.paid_at ?? order.created_at) >= start
+      (order) =>
+        order.cashier_user_id === cashier.id &&
+        order.status === 'paid' &&
+        new Date(order.paid_at ?? order.created_at) >= start
     );
     const columns = ['Tanggal', 'No. bill', 'Username login', 'Nama user', 'Metode pembayaran', 'Subtotal', 'Diskon', 'Pajak', 'Total'];
     const csvCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
@@ -229,15 +229,20 @@ export function App() {
       order.tax,
       order.total,
     ]);
-    const csv = [columns, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
-    const blobUrl = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }));
-    const anchor = document.createElement('a');
-    const dateTag = new Date().toISOString().slice(0, 10);
-    anchor.href = blobUrl;
-    anchor.download = `rekap-${period}-${cashier.username.replace(/[^a-z0-9_-]/gi, '-')}-${dateTag}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(blobUrl);
-    setReportPeriod(period);
+    const csv = '\uFEFF' + [columns, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const fileName = `rekap-${period}-${cashier.username.replace(/[^a-z0-9_-]/gi, '-')}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const bytes = new TextEncoder().encode(csv);
+    try {
+      const res = await exportBytesToFile({
+        fileName,
+        mimeType: 'text/csv;charset=utf-8',
+        bytes,
+      });
+      setReportPeriod(period);
+      setStatusMsg(`Laporan tersimpan di ${res.locationLabel}.`);
+    } catch (error) {
+      setStatusMsg(`Gagal menyimpan laporan: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   function login(event: FormEvent<HTMLFormElement>) {
@@ -416,7 +421,7 @@ export function App() {
         (!selectedRouteIds || selectedRouteIds.includes(route.id)) &&
         (route.prints_receipt || (printMode === 'all' && items.some((item) => route.category_ids.includes(getItemCategory(item)))))
     );
-    const usedRoutes = destinations.length ? destinations : routes.length || selectedRouteIds ? [] : [initialRoute(config)];
+    const usedRoutes = destinations.length ? destinations : (routes.length || selectedRouteIds) ? [] : [initialRoute(config)];
     for (const route of usedRoutes) {
       const stationItems = route.prints_receipt
         ? trackedItems
@@ -942,14 +947,19 @@ export function App() {
     ]);
   }
 
-  function downloadBackup() {
-    const url = URL.createObjectURL(new Blob([exportBackupJson()], { type: 'application/json' }));
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `lagota-pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg('Backup JSON berhasil diunduh.');
+  async function downloadBackup() {
+    const fileName = `lagota-pos-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const bytes = new TextEncoder().encode(exportBackupJson());
+    try {
+      const res = await exportBytesToFile({
+        fileName,
+        mimeType: 'application/json',
+        bytes,
+      });
+      setStatusMsg(`Backup tersimpan di ${res.locationLabel}.`);
+    } catch (error) {
+      setStatusMsg(`Gagal menyimpan backup: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async function testRoute(route: PrinterRoute) {
@@ -1681,13 +1691,13 @@ export function App() {
             </div>
             <div className="report-downloads">
               <strong>Download laporan</strong>
-              <button className="small-button" onClick={() => downloadSalesReport('today')}>
+              <button className="small-button" onClick={() => void downloadSalesReport('today')}>
                 Harian (CSV)
               </button>
-              <button className="small-button" onClick={() => downloadSalesReport('week')}>
+              <button className="small-button" onClick={() => void downloadSalesReport('week')}>
                 Mingguan (CSV)
               </button>
-              <button className="small-button" onClick={() => downloadSalesReport('month')}>
+              <button className="small-button" onClick={() => void downloadSalesReport('month')}>
                 Bulanan (CSV)
               </button>
             </div>
