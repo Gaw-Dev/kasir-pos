@@ -66,8 +66,9 @@ export interface UiLabels {
 export interface LanSyncSnapshot {
   device_id: string;
   exported_at: string;
-  mode: 'full' | 'delta';
-  backup_json: string;
+  orders: Order[];
+  order_items: OrderItem[] | Record<string, OrderItem[]>;
+  inventory: InventoryItem[];
 }
 
 export interface InventoryItem {
