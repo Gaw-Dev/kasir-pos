@@ -59,6 +59,15 @@ export interface UiLabels {
   report_heading: string;
   admin_title: string;
   storage_name: string;
+  nav_sync?: string;
+  sync_title?: string;
+}
+
+export interface LanSyncSnapshot {
+  device_id: string;
+  exported_at: string;
+  mode: 'full' | 'delta';
+  backup_json: string;
 }
 
 export interface InventoryItem {
@@ -192,6 +201,28 @@ export interface OrderItem {
   line_total: number;
   sent_qty_by_route?: Record<string, number>;
 }
+
+export interface StockWasteReason {
+  id: string;
+  label: string; // mis. "Basi", "Busuk", "Rusak", "Mati" (bisa diedit/ditambah)
+}
+
+export interface ReceiptStationConfig {
+  stationName: string;      // dipisah dari detail header
+  stationAlign: 'left' | 'center' | 'right';
+  hideBillNumber: boolean;  // hilangkan No. bill (LGT-Dg dst)
+  fontScale: 1 | 2;         // skala proporsional (lebar + tinggi sama)
+}
+
+export interface OrderSentSnapshot {
+  // key: productId atau itemKey -> qty yang sudah pernah dikirim ke rekap
+  sentQtyByItem: Record<string, number>;
+  sentTotal: number;
+  lastSentAt?: string;
+}
+
+export type BackupScope = 'all' | 'menu' | 'settings' | 'inventory' | 'orders';
+
 
 export const SQLITE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS config (
