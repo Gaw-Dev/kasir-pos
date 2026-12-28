@@ -44,36 +44,61 @@ export async function rasterizeReceiptLogo(dataUrl: string, paperWidthMm: 58 | 8
   return new Promise((resolve) => {
     const image = new Image();
     image.onload = () => {
-      const targetWidth = paperWidthMm === 58 ? 384 : 576;
-      const scale = Math.min(targetWidth / image.naturalWidth, 160 / image.naturalHeight, 1);
-      const width = Math.max(1, Math.round(image.naturalWidth * scale));
-      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const natW = image.naturalWidth || image.width;
+      const natH = image.naturalHeight || image.height;
+      if (!natW || !natH) {
+        resolve(undefined);
+        return;
+      }
+
+      // Batasi ukuran agar buffer SPP/LAN tidak jebol & duty cycle thermal aman
+      const maxWidth = paperWidthMm === 58 ? 224 : 352;
+      const maxHeight = paperWidthMm === 58 ? 84 : 112;
+      const scale = Math.min(maxWidth / natW, maxHeight / natH, 1);
+
+      const rawWidth = Math.max(8, Math.round(natW * scale));
+      const width = Math.min(maxWidth, Math.max(8, Math.floor(rawWidth / 8) * 8));
+      const height = Math.max(1, Math.round(natH * scale));
+
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
       const context = canvas.getContext('2d', { willReadFrequently: true });
-      if (!context) { resolve(undefined); return; }
-      context.fillStyle = '#fff';
+      if (!context) {
+        resolve(undefined);
+        return;
+      }
+
+      context.fillStyle = '#ffffff';
       context.fillRect(0, 0, width, height);
       context.drawImage(image, 0, 0, width, height);
+
       const pixels = context.getImageData(0, 0, width, height).data;
-      const byteWidth = Math.ceil(width / 8);
-      const raster: number[] = [GS, 0x76, 0x30, 0x00, byteWidth & 0xff, (byteWidth >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff];
+      const byteWidth = width / 8;
+      // Mode 0x00 = normal density (lebih stabil daripada double/quad di banyak printer)
+      const header = [
+        GS, 0x76, 0x30, 0x00,
+        byteWidth & 0xff, (byteWidth >> 8) & 0xff,
+        height & 0xff, (height >> 8) & 0xff,
+      ];
+      const raster = new Uint8Array(header.length + byteWidth * height + 1);
+      raster.set(header, 0);
+
+      let cursor = header.length;
       for (let y = 0; y < height; y++) {
         for (let bx = 0; bx < byteWidth; bx++) {
           let value = 0;
           for (let bit = 0; bit < 8; bit++) {
             const x = bx * 8 + bit;
-            if (x >= width) continue;
             const offset = (y * width + x) * 4;
             const luminance = (pixels[offset] * 299 + pixels[offset + 1] * 587 + pixels[offset + 2] * 114) / 1000;
-            if (luminance < 170 && pixels[offset + 3] > 40) value |= 0x80 >> bit;
+            if (luminance < 160) value |= 0x80 >> bit;
           }
-          raster.push(value);
+          raster[cursor++] = value;
         }
       }
-      raster.push(LF);
-      resolve(new Uint8Array(raster));
+      raster[cursor] = LF;
+      resolve(raster);
     };
     image.onerror = () => resolve(undefined);
     image.src = dataUrl;
@@ -115,7 +140,10 @@ export function buildEscPosReceipt(payload: EscPosReceiptPayload): Uint8Array {
 
   if (style.header.enabled) {
     bytes.push(...styleBytes(style.header));
-    if (logoRaster?.length) bytes.push(...logoRaster);
+    if (logoRaster?.length) {
+      // Pastikan align tengah sebelum raster lalu reset setelahnya
+      bytes.push(ESC, 0x61, 0x01, ...logoRaster, LF, ...styleBytes(style.header));
+    }
     pushLine(config.outlet_name);
     pushLine(config.outlet_address);
     pushLine(config.receipt_header);

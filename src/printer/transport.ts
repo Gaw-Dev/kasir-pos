@@ -50,6 +50,11 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+
 export async function printRawBytes(
   config: PosConfig,
   bytes: Uint8Array,
@@ -62,25 +67,24 @@ export async function printRawBytes(
     };
   }
 
-  const base64Data = uint8ToBase64(bytes);
   const transport = route?.transport ?? config.printer_transport;
-  const address = route?.address ?? config.printer_ip;
+  const address = (route?.address ?? config.printer_ip).trim();
   const port = route?.port ?? config.printer_port;
 
   try {
     if (transport === 'lan') {
       return await EscPosPrinter.printTcp({
-        host: address.trim(),
+        host: address,
         port: port || 9100,
-        base64Data,
-        timeoutMs: 4000,
+        base64Data: uint8ToBase64(bytes),
+        timeoutMs: bytes.length > 2048 ? 9000 : 4000,
       });
     }
 
     if (transport === 'bluetooth') {
       return await EscPosPrinter.printBluetooth({
-        macAddress: address.trim(),
-        base64Data,
+        macAddress: address,
+        base64Data: uint8ToBase64(bytes),
       });
     }
 
