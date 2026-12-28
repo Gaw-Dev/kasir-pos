@@ -199,8 +199,27 @@ public class EscPosPrinterPlugin extends Plugin {
                 socket.connect();
 
                 OutputStream out = socket.getOutputStream();
-                out.write(raw);
-                out.flush();
+                int chunkSize = 256;
+                for (int offset = 0; offset < raw.length; offset += chunkSize) {
+                    int len = Math.min(chunkSize, raw.length - offset);
+                    out.write(raw, offset, len);
+                    out.flush();
+                    if (offset + len < raw.length) {
+                        try {
+                            Thread.sleep(15L);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
+                }
+
+                // Beri waktu printer menguras buffer sebelum RFCOMM ditutup
+                try {
+                    Thread.sleep(150L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                }
 
                 JSObject res = new JSObject();
                 res.put("ok", true);

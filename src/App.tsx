@@ -2755,15 +2755,9 @@ export function App() {
                     </div>
                   </section>
 
-                  <section className="settings-block">
-                    <div className="section-heading">
-                      <div>
-                        <p className="eyebrow">PAKET PPN KASIR</p>
-                        <h3>Pilihan PPN 1 / PPN 2 (custom)</h3>
-                      </div>
-                    </div>
-                    <form className="product-form" onSubmit={addTaxProfile}>
-                      <label>
+                  <form className="tax-profile-card" onSubmit={addTaxProfile}>
+                    <div className="tax-profile-header">
+                      <label style={{ flex: 1, minWidth: 220 }}>
                         Nama paket PPN
                         <input
                           value={taxProfileDraft.name}
@@ -2772,79 +2766,98 @@ export function App() {
                           required
                         />
                       </label>
-                      <div className="recipe-box">
-                        <div className="recipe-box-head">
-                          <strong>Komponen pajak dalam paket</strong>
+                      <span className="tax-profile-total">
+                        Total: {taxProfileDraft.items.reduce((sum, item) => sum + (Number(item.percent) || 0), 0)}%
+                      </span>
+                    </div>
+
+                    <div className="tax-profile-items">
+                      <div className="recipe-box-head">
+                        <strong>Komponen pajak dalam paket</strong>
+                        <button
+                          type="button"
+                          className="small-button"
+                          onClick={() =>
+                            setTaxProfileDraft((current) => ({
+                              ...current,
+                              items: [...current.items, { id: createId('tax-item'), name: '', percent: 0 }],
+                            }))
+                          }
+                        >
+                          + Tambah komponen
+                        </button>
+                      </div>
+
+                      {taxProfileDraft.items.map((item, idx) => (
+                        <div className="tax-profile-row" key={item.id}>
+                          <input
+                            value={item.name}
+                            placeholder="Contoh: PPN / Service / Pajak"
+                            onChange={(event) =>
+                              setTaxProfileDraft((current) => ({
+                                ...current,
+                                items: current.items.map((row, i) => (i === idx ? { ...row, name: event.target.value } : row)),
+                              }))
+                            }
+                            required
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={item.percent}
+                            placeholder="%"
+                            onChange={(event) =>
+                              setTaxProfileDraft((current) => ({
+                                ...current,
+                                items: current.items.map((row, i) => (i === idx ? { ...row, percent: Number(event.target.value) } : row)),
+                              }))
+                            }
+                            required
+                          />
                           <button
                             type="button"
-                            className="small-button"
+                            className="small-button danger"
+                            disabled={taxProfileDraft.items.length === 1}
                             onClick={() =>
                               setTaxProfileDraft((current) => ({
                                 ...current,
-                                items: [...current.items, { id: createId('tax-item'), name: '', percent: 0 }],
+                                items: current.items.filter((_, i) => i !== idx),
                               }))
                             }
                           >
-                            + Tambah komponen
+                            Hapus
                           </button>
                         </div>
-                        {taxProfileDraft.items.map((item, idx) => (
-                          <div className="recipe-row" key={item.id}>
-                            <input
-                              value={item.name}
-                              placeholder="Contoh: PPN / Service / Pajak"
-                              onChange={(event) =>
-                                setTaxProfileDraft((current) => ({
-                                  ...current,
-                                  items: current.items.map((row, i) => (i === idx ? { ...row, name: event.target.value } : row)),
-                                }))
-                              }
-                              required
-                            />
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={item.percent}
-                              placeholder="%"
-                              onChange={(event) =>
-                                setTaxProfileDraft((current) => ({
-                                  ...current,
-                                  items: current.items.map((row, i) => (i === idx ? { ...row, percent: Number(event.target.value) } : row)),
-                                }))
-                              }
-                              required
-                            />
-                            <button
-                              type="button"
-                              className="small-button danger"
-                              disabled={taxProfileDraft.items.length === 1}
-                              onClick={() =>
-                                setTaxProfileDraft((current) => ({
-                                  ...current,
-                                  items: current.items.filter((_, i) => i !== idx),
-                                }))
-                              }
-                            >
-                              Hapus
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="form-actions">
-                        <button className="primary" type="submit">
-                          Simpan paket PPN
-                        </button>
-                      </div>
-                    </form>
-                    <div className="stack-list">
-                      {taxProfiles.map((profile) => (
+                      ))}
+                    </div>
+
+                    <div className="form-actions">
+                      <button className="primary" type="submit">
+                        Simpan paket PPN
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="stack-list">
+                    {taxProfiles.map((profile) => {
+                      const isDefault = config.active_tax_profile_id === profile.id;
+                      const totalPct = profile.items.reduce((sum, item) => sum + item.percent, 0);
+                      return (
                         <div className="stack-row" key={profile.id}>
                           <div>
-                            <strong>{profile.name}</strong>
-                            <small>
-                              {profile.items.map((item) => `${item.name} ${item.percent}%`).join(' + ')}
-                            </small>
+                            <div className="row-actions">
+                              <strong>{profile.name}</strong>
+                              <span className="tax-profile-total">{totalPct}%</span>
+                              {isDefault && <span className="tax-profile-badge-active">Default aktif</span>}
+                            </div>
+                            <div className="tax-profile-chips">
+                              {profile.items.map((item) => (
+                                <span className="tax-profile-chip" key={item.id}>
+                                  {item.name} · {item.percent}%
+                                </span>
+                              ))}
+                            </div>
                           </div>
                           <div className="row-actions">
                             <button
@@ -2856,7 +2869,7 @@ export function App() {
                                 setStatusMsg(`Default kasir diatur ke ${profile.name}.`);
                               }}
                             >
-                              {config.active_tax_profile_id === profile.id ? 'Default aktif' : 'Jadikan default'}
+                              {isDefault ? 'Default aktif' : 'Jadikan default'}
                             </button>
                             <button
                               type="button"
@@ -2867,9 +2880,9 @@ export function App() {
                             </button>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  </section>
+                      );
+                    })}
+                  </div>
 
                   <div className="form-actions settings-actions">
                     <button

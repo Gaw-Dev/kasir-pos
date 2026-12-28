@@ -494,3 +494,90 @@ td strong { color: var(--ink); font-size: 11px; }
     grid-template-columns: 1fr 90px auto;
   }
 }
+
+.tax-profile-card {
+  margin: 4px 0 18px;
+  padding: 16px;
+  border: 1px solid #e6e2d8;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #fcfbf8 0%, #f7f5ef 100%);
+  display: grid;
+  gap: 12px;
+}
+
+.tax-profile-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tax-profile-total {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--green-soft);
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.tax-profile-items {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e9e5dc;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.tax-profile-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(88px, .7fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.tax-profile-row input {
+  width: 100%;
+  border: 1px solid #ddd9d0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+  font-size: 11px;
+}
+
+.tax-profile-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tax-profile-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #eef3ee;
+  color: #315d46;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.tax-profile-badge-active {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--green);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+@media (max-width: 650px) {
+  .tax-profile-row {
+    grid-template-columns: 1fr 84px auto;
+  }
+}
