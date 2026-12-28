@@ -214,7 +214,7 @@ export function getConfig(): PosConfig {
   stored.app_logo ??= '';
   stored.navbar_name ??= 'Lagota';
   stored.navbar_subtitle ??= 'Cafe POS';
-  stored.navbar_logo ??= stored.app_logo;
+  stored.navbar_logo ??= '';
   stored.receipt_logo ??= '';
   stored.ui_labels = { ...DEFAULT_UI_LABELS, ...(stored.ui_labels ?? {}) };
   return stored;

@@ -194,6 +194,12 @@ td strong { color: var(--ink); font-size: 11px; }
 .color-settings label { display: grid; gap: 6px; color: #6f6a60; font-size: 10px; font-weight: 700; }
 .color-settings input { width: 60px; height: 38px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: white; }
 .image-preview { width: 100px; height: 74px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; background: white; }
+.logo-preview-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
 .category-summary { display: flex; align-items: center; gap: 10px; }
 .category-summary > img { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; }
 .category-summary > div { display: grid; gap: 3px; }

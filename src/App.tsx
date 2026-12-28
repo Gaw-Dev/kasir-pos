@@ -445,12 +445,34 @@ export function App() {
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Gagal membaca gambar.');
+
+      const preserveAlpha = file.type === 'image/png' || file.type === 'image/webp';
+      if (!preserveAlpha) {
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      } else {
+        context.clearRect(0, 0, canvas.width, canvas.height);
+      }
+
       context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      setter(canvas.toDataURL('image/jpeg', 0.78));
+      setter(
+        preserveAlpha
+          ? canvas.toDataURL('image/png')
+          : canvas.toDataURL('image/jpeg', 0.78)
+      );
       bitmap.close();
     } catch (error) {
       setStatusMsg(error instanceof Error ? error.message : 'Gagal membaca gambar.');
     }
+  }
+
+  function clearLogo(key: 'app_logo' | 'navbar_logo' | 'receipt_logo', label: string) {
+    setConfig((current) => {
+      const next = { ...current, [key]: '' };
+      saveConfig(next);
+      return next;
+    });
+    setStatusMsg(`${label} dihapus.`);
   }
 
   function saveBackupFile(file: File) {
@@ -2456,13 +2478,22 @@ export function App() {
                       Logo aplikasi
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/webp,image/jpeg"
                         onChange={(event) => {
                           const file = event.target.files?.[0];
                           if (file) void storeImage(file, (image) => setConfig((current) => ({ ...current, app_logo: image })));
+                          event.currentTarget.value = '';
                         }}
                       />
                     </label>
+                    {config.app_logo && (
+                      <div className="logo-preview-row">
+                        <img className="image-preview" src={config.app_logo} alt="Logo aplikasi" />
+                        <button type="button" className="small-button danger" onClick={() => clearLogo('app_logo', 'Logo aplikasi')}>
+                          Hapus logo aplikasi
+                        </button>
+                      </div>
+                    )}
                     <label>
                       Nama di navbar
                       <input
@@ -2483,27 +2514,42 @@ export function App() {
                       Logo navbar
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/webp,image/jpeg"
                         onChange={(event) => {
                           const file = event.target.files?.[0];
                           if (file) void storeImage(file, (image) => setConfig((current) => ({ ...current, navbar_logo: image })));
+                          event.currentTarget.value = '';
                         }}
                       />
                     </label>
+                    {config.navbar_logo && (
+                      <div className="logo-preview-row">
+                        <img className="image-preview" src={config.navbar_logo} alt="Logo navbar" />
+                        <button type="button" className="small-button danger" onClick={() => clearLogo('navbar_logo', 'Logo navbar')}>
+                          Hapus logo navbar
+                        </button>
+                      </div>
+                    )}
                     <label>
                       Logo untuk bill/struk
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/webp,image/jpeg"
                         onChange={(event) => {
                           const file = event.target.files?.[0];
                           if (file) void storeImage(file, (image) => setConfig((current) => ({ ...current, receipt_logo: image })));
+                          event.currentTarget.value = '';
                         }}
                       />
                     </label>
-                    {config.app_logo && <img className="image-preview" src={config.app_logo} alt="Logo aplikasi" />}
-                    {config.navbar_logo && <img className="image-preview" src={config.navbar_logo} alt="Logo navbar" />}
-                    {config.receipt_logo && <img className="image-preview" src={config.receipt_logo} alt="Logo struk" />}
+                    {config.receipt_logo && (
+                      <div className="logo-preview-row">
+                        <img className="image-preview" src={config.receipt_logo} alt="Logo struk" />
+                        <button type="button" className="small-button danger" onClick={() => clearLogo('receipt_logo', 'Logo struk')}>
+                          Hapus logo struk
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <section className="settings-block">
