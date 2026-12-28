@@ -1,4 +1,3 @@
-// src/db/storage.ts
 import type { Category, InventoryItem, LanSyncSnapshot, Member, Order, OrderItem, PosConfig, PrinterRoute, Product, RouteReceiptSettings, UiLabels, UserAccount } from './schema';
 import { DEFAULT_CONFIG, SEED_PRODUCTS } from './seed';
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -71,7 +70,33 @@ const KEYS = {
   routes: 'lagota_pos_printer_routes_v1',
   session: 'lagota_pos_session_v1',
   inventory: 'lagota_pos_inventory_v1',
+  syncConfig: 'lagota_pos_sync_config_v1',
 };
+
+export interface LanSyncConfig {
+  baseUrl: string;
+  pin: string;
+  lastSyncedAt?: string;
+}
+
+export function getSyncConfig(): LanSyncConfig {
+  const raw = localStorage.getItem(KEYS.syncConfig);
+  if (!raw) return { baseUrl: '', pin: '' };
+  try {
+    const parsed = JSON.parse(raw) as Partial<LanSyncConfig>;
+    return {
+      baseUrl: parsed.baseUrl ?? '',
+      pin: parsed.pin ?? '',
+      lastSyncedAt: parsed.lastSyncedAt,
+    };
+  } catch {
+    return { baseUrl: '', pin: '' };
+  }
+}
+
+export function saveSyncConfig(cfg: LanSyncConfig): void {
+  localStorage.setItem(KEYS.syncConfig, JSON.stringify(cfg));
+}
 
 export const DEFAULT_UI_LABELS: UiLabels = {
   nav_workspace: 'WORKSPACE',
@@ -413,11 +438,11 @@ export interface ParsedBackup {
   order_items?: OrderItem[] | Record<string, OrderItem[]>;
 }
 
-export function mergeOrdersAndInventoryFromBackup(backupJson: string): {
-  mergedOrders: number;
-  mergedInventory: number;
-} {
-  const incoming = JSON.parse(backupJson) as ParsedBackup;
+function mergeOrdersAndInventoryFromData(incoming: {
+  orders?: Order[];
+  order_items?: OrderItem[] | Record<string, OrderItem[]>;
+  inventory?: InventoryItem[];
+}): { mergedOrders: number; mergedInventory: number } {
   const currentOrders = getOrders();
   const orderMap = new Map<string, Order>(currentOrders.map((o) => [o.id, o]));
 
@@ -467,6 +492,30 @@ export function mergeOrdersAndInventoryFromBackup(backupJson: string): {
   saveInventory(Array.from(invMap.values()));
 
   return { mergedOrders, mergedInventory };
+}
+
+export function mergeOrdersAndInventoryFromBackup(backupJson: string): {
+  mergedOrders: number;
+  mergedInventory: number;
+} {
+  const incoming = JSON.parse(backupJson) as ParsedBackup;
+  return mergeOrdersAndInventoryFromData(incoming);
+}
+
+export function buildLanSnapshot(): LanSyncSnapshot {
+  initLocalDatabase();
+  const allItems = JSON.parse(localStorage.getItem(KEYS.orderItems)!) as OrderItem[];
+  return {
+    device_id: getDeviceId(),
+    exported_at: new Date().toISOString(),
+    orders: getOrders(),
+    order_items: allItems,
+    inventory: getInventory(),
+  };
+}
+
+export function applyLanSnapshotMerge(snapshot: LanSyncSnapshot): { mergedOrders: number; mergedInventory: number } {
+  return mergeOrdersAndInventoryFromData(snapshot);
 }
 
 export async function pullLanSnapshot(baseUrl: string, pin: string): Promise<LanSyncSnapshot> {

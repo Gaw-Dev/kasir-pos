@@ -1,4 +1,3 @@
-// src/App.tsx
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import type {
   Category,
@@ -20,8 +19,11 @@ import {
   DEFAULT_ROUTE_RECEIPT_STYLE,
   DEFAULT_UI_LABELS,
   adjustInventoryForOrderItems,
+  applyLanSnapshotMerge,
+  buildLanSnapshot,
   deleteOrder,
   exportBackupJson,
+  exportBytesToFile,
   generateOrderNumber,
   getCategories,
   getConfig,
@@ -31,9 +33,12 @@ import {
   getPrinterRoutes,
   getProducts,
   getSessionUser,
+  getSyncConfig,
   getUsers,
   importBackupJson,
   initLocalDatabase,
+  pullLanSnapshot,
+  pushLanSnapshot,
   resetSalesData,
   resetSettingsToDefaults,
   restoreOrder,
@@ -43,12 +48,13 @@ import {
   saveOrderTransaction,
   savePrinterRoutes,
   saveProducts,
+  saveSyncConfig,
   saveUsers,
   setSessionUser,
   updateOrderItems,
   updateOrderStatus,
   updateOrderTransaction,
-  exportBytesToFile,
+  type LanSyncConfig,
 } from './db/storage';
 import { buildEscPosReceipt, buildEscPosTestCut, rasterizeReceiptLogo } from './printer/escpos';
 import { listPairedBluetoothDevices, printRawBytes, type PairedBluetoothDevice } from './printer/transport';
@@ -109,6 +115,7 @@ export function App() {
   const [users, setUsers] = useState<UserAccount[]>(() => getUsers());
   const [orders, setOrders] = useState<Order[]>(() => getOrders());
   const [inventory, setInventory] = useState<InventoryItem[]>(() => getInventory());
+  const [syncConfig, setSyncConfig] = useState<LanSyncConfig>(() => getSyncConfig());
   const [inventoryDraft, setInventoryDraft] = useState({ name: '', unit: 'pcs', stock: 0, min_stock: 5 });
   const [editingInventoryId, setEditingInventoryId] = useState<string | null>(null);
   const [productRecipe, setProductRecipe] = useState<RecipeIngredient[]>([]);
@@ -122,7 +129,7 @@ export function App() {
   };
 
   const [session, setSession] = useState<UserAccount | null>(() => getSessionUser());
-  const [tab, setTab] = useState<'pos' | 'orders' | 'report' | 'admin'>('pos');
+  const [tab, setTab] = useState<'pos' | 'orders' | 'report' | 'sync' | 'admin'>('pos');
   const [adminSection, setAdminSection] = useState<AdminSection>('products');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -202,6 +209,63 @@ export function App() {
     .reduce((sum, order) => sum + order.total, 0);
   const reportCashSales = reportOrders.filter((order) => order.payment_method === 'cash').reduce((sum, order) => sum + order.total, 0);
   const reportNonCashSales = reportOrders.filter((order) => order.payment_method !== 'cash').reduce((sum, order) => sum + order.total, 0);
+
+  async function handlePullSync() {
+    if (!syncConfig.baseUrl.trim() || busy) return;
+    setBusy(true);
+    try {
+      const snap = await pullLanSnapshot(syncConfig.baseUrl, syncConfig.pin);
+      const merged = applyLanSnapshotMerge(snap);
+      const nextCfg: LanSyncConfig = { ...syncConfig, lastSyncedAt: new Date().toISOString() };
+      setSyncConfig(nextCfg);
+      saveSyncConfig(nextCfg);
+      setOrders(getOrders());
+      setInventory(getInventory());
+      setStatusMsg(`Tarik snapshot berhasil (${merged.mergedOrders} order, ${merged.mergedInventory} stok).`);
+    } catch (error) {
+      setStatusMsg(`Gagal tarik snapshot: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePushSync() {
+    if (!syncConfig.baseUrl.trim() || busy) return;
+    setBusy(true);
+    try {
+      const payload = buildLanSnapshot();
+      await pushLanSnapshot(syncConfig.baseUrl, syncConfig.pin, payload);
+      const nextCfg: LanSyncConfig = { ...syncConfig, lastSyncedAt: new Date().toISOString() };
+      setSyncConfig(nextCfg);
+      saveSyncConfig(nextCfg);
+      setStatusMsg(`Kirim snapshot berhasil (${payload.orders.length} order, ${payload.inventory.length} stok).`);
+    } catch (error) {
+      setStatusMsg(`Gagal kirim snapshot: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTwoWaySync() {
+    if (!syncConfig.baseUrl.trim() || busy) return;
+    setBusy(true);
+    try {
+      const snap = await pullLanSnapshot(syncConfig.baseUrl, syncConfig.pin);
+      const merged = applyLanSnapshotMerge(snap);
+      const payload = buildLanSnapshot();
+      await pushLanSnapshot(syncConfig.baseUrl, syncConfig.pin, payload);
+      const nextCfg: LanSyncConfig = { ...syncConfig, lastSyncedAt: new Date().toISOString() };
+      setSyncConfig(nextCfg);
+      saveSyncConfig(nextCfg);
+      setOrders(getOrders());
+      setInventory(getInventory());
+      setStatusMsg(`Sync dua arah selesai (merge ${merged.mergedOrders} order, push ${payload.orders.length} order).`);
+    } catch (error) {
+      setStatusMsg(`Sync gagal: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function downloadSalesReport(period: 'today' | 'week' | 'month') {
     const cashier = session;
@@ -575,6 +639,7 @@ export function App() {
       setWaiterName('');
       setReservationName('');
       setDiscountInput('0');
+      setPaidInput('0');
       setStatusMsg(`Order ${order.order_number} tersimpan. ${printReport}${lowMsg}`);
     } catch (error) {
       setStatusMsg(`Order gagal diproses: ${error instanceof Error ? error.message : String(error)}`);
@@ -1177,6 +1242,9 @@ export function App() {
           <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}>
             <span>▥</span> {labels.nav_report}
           </button>
+          <button className={tab === 'sync' ? 'active' : ''} onClick={() => setTab('sync')}>
+            <span>⇄</span> Sync LAN
+          </button>
           {session.role === 'admin' && (
             <button className={tab === 'admin' ? 'active' : ''} onClick={() => setTab('admin')}>
               <span>⚙</span> {labels.nav_admin}
@@ -1208,7 +1276,9 @@ export function App() {
                   ? labels.orders_title
                   : tab === 'report'
                     ? labels.report_title
-                    : labels.admin_title}
+                    : tab === 'sync'
+                      ? 'Sync LAN'
+                      : labels.admin_title}
             </h1>
           </div>
           <div className="sales-pill">
@@ -1223,6 +1293,60 @@ export function App() {
               ×
             </button>
           </div>
+        )}
+
+        {tab === 'sync' && (
+          <section className="content-card">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">MULTI PERANGKAT</p>
+                <h2>Sinkronisasi LAN</h2>
+                <p className="muted">
+                  {syncConfig.lastSyncedAt
+                    ? `Terakhir sync: ${new Date(syncConfig.lastSyncedAt).toLocaleString('id-ID')}`
+                    : 'Belum pernah sinkronisasi.'}
+                </p>
+              </div>
+            </div>
+            <div className="form-grid">
+              <label>
+                URL Server LAN
+                <input
+                  value={syncConfig.baseUrl}
+                  placeholder="http://192.168.1.50:8787"
+                  onChange={(event) => {
+                    const next = { ...syncConfig, baseUrl: event.target.value };
+                    setSyncConfig(next);
+                    saveSyncConfig(next);
+                  }}
+                />
+              </label>
+              <label>
+                PIN Sync
+                <input
+                  type="password"
+                  value={syncConfig.pin}
+                  placeholder="PIN"
+                  onChange={(event) => {
+                    const next = { ...syncConfig, pin: event.target.value };
+                    setSyncConfig(next);
+                    saveSyncConfig(next);
+                  }}
+                />
+              </label>
+            </div>
+            <div className="form-actions">
+              <button className="primary" disabled={busy || !syncConfig.baseUrl.trim()} onClick={() => void handleTwoWaySync()}>
+                {busy ? 'Menyinkronkan...' : 'Sync dua arah'}
+              </button>
+              <button className="small-button" disabled={busy || !syncConfig.baseUrl.trim()} onClick={() => void handlePullSync()}>
+                Tarik snapshot
+              </button>
+              <button className="small-button" disabled={busy || !syncConfig.baseUrl.trim()} onClick={() => void handlePushSync()}>
+                Kirim snapshot
+              </button>
+            </div>
+          </section>
         )}
 
         {tab === 'pos' && (
