@@ -158,6 +158,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [pairedDevices, setPairedDevices] = useState<PairedBluetoothDevice[]>([]);
   const [openBillPrint, setOpenBillPrint] = useState<{ orderId: string; routeIds: string[]; itemMode: ItemSendMode } | null>(null);
+  const [reprintPrint, setReprintPrint] = useState<{ orderId: string; routeIds: string[]; itemMode: ItemSendMode } | null>(null);
   const [paymentPrint, setPaymentPrint] = useState<{ routeIds: string[]; itemMode: ItemSendMode } | null>(null);
 
   const [loginName, setLoginName] = useState('');
@@ -222,6 +223,11 @@ export function App() {
   const openPrintItems = openPrintOrder ? getOrderItemsByOrderId(openPrintOrder.id) : [];
   const openPrintRoutes = routes.filter(
     (route) => route.enabled !== false && (route.prints_receipt || openPrintItems.some((item) => route.category_ids.includes(getItemCategory(item))))
+  );
+  const reprintOrder = reprintPrint ? orders.find((order) => order.id === reprintPrint.orderId) : undefined;
+  const reprintItems = reprintOrder ? getOrderItemsByOrderId(reprintOrder.id) : [];
+  const reprintRoutes = routes.filter(
+    (route) => route.enabled !== false && (route.prints_receipt || reprintItems.some((item) => route.category_ids.includes(getItemCategory(item))))
   );
   const paymentPrintRoutes = routes.filter(
     (route) => route.enabled !== false && (route.prints_receipt || cart.some((line) => route.category_ids.includes(line.product.category)))
@@ -349,6 +355,7 @@ export function App() {
     setSession(null);
     setCart([]);
     setPendingAdd(null);
+    setReprintPrint(null);
     setTab('pos');
   }
 
@@ -596,7 +603,7 @@ export function App() {
               .filter((item) => route.category_ids.includes(getItemCategory(item)))
               .map((item) => {
                 const pendingQty = Math.max(0, item.qty - (item.sent_qty_by_route?.[route.id] ?? 0));
-                const qty = itemMode === 'pending' ? pendingQty : item.qty;
+                const qty = isReprint || itemMode === 'all' ? item.qty : pendingQty;
                 return { ...item, qty, line_total: item.unit_price * qty };
               })
               .filter((item) => item.qty > 0)
@@ -828,10 +835,30 @@ export function App() {
     setStatusMsg(`Bill ${order.order_number} dibuka untuk diedit atau dibayar.`);
   }
 
-  async function reprint(order: Order) {
+  function reprint(order: Order) {
+    const items = getOrderItemsByOrderId(order.id);
+    const matchingRoutes = routes.filter(
+      (route) => route.enabled !== false && (route.prints_receipt || items.some((item) => route.category_ids.includes(getItemCategory(item))))
+    );
+    if (!matchingRoutes.length) {
+      setStatusMsg('Belum ada rute printer aktif yang cocok untuk cetak ulang order ini. Periksa Admin > Rute bill.');
+      return;
+    }
+    const primaryReceipt = matchingRoutes.find((route) => route.prints_receipt) ?? matchingRoutes[0];
+    setReprintPrint({ orderId: order.id, routeIds: [primaryReceipt.id], itemMode: 'all' });
+  }
+
+  async function printReprintNow() {
+    if (!reprintPrint || !reprintPrint.routeIds.length || busy) return;
+    const order = orders.find((candidate) => candidate.id === reprintPrint.orderId);
+    if (!order) return;
     setBusy(true);
     try {
-      setStatusMsg(`Reprint ${order.order_number}: ${await printOrder(order, getOrderItemsByOrderId(order.id), true)}`);
+      const result = await printOrder(order, getOrderItemsByOrderId(order.id), true, 'all', reprintPrint.routeIds, reprintPrint.itemMode);
+      setStatusMsg(`Reprint ${order.order_number}: ${result}`);
+      setReprintPrint(null);
+    } catch (error) {
+      setStatusMsg(`Cetak ulang gagal: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setBusy(false);
     }
@@ -3145,6 +3172,99 @@ export function App() {
                   }}
                 >
                   Proses bayar & cetak
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {reprintPrint && reprintOrder && (
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setReprintPrint(null);
+            }}
+          >
+            <section className="print-route-modal" role="dialog" aria-modal="true" aria-labelledby="reprint-print-title">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">CETAK ULANG</p>
+                  <h2 id="reprint-print-title">Pilih printer tujuan</h2>
+                  <small className="muted">{reprintOrder.order_number} - Default hanya printer utama</small>
+                </div>
+                <button className="quiet" onClick={() => setReprintPrint(null)}>
+                  Tutup
+                </button>
+              </div>
+              <label className="check-row print-select-all">
+                <input
+                  type="checkbox"
+                  checked={reprintRoutes.length > 0 && reprintPrint.routeIds.length === reprintRoutes.length}
+                  onChange={(event) =>
+                    setReprintPrint({ ...reprintPrint, routeIds: event.target.checked ? reprintRoutes.map((route) => route.id) : [] })
+                  }
+                />
+                Pilih semua printer yang cocok
+              </label>
+              <div className="send-mode-choice">
+                <strong>Untuk printer kategori</strong>
+                <label>
+                  <input
+                    type="radio"
+                    name="reprint-item-send-mode"
+                    checked={reprintPrint.itemMode === 'all'}
+                    onChange={() => setReprintPrint({ ...reprintPrint, itemMode: 'all' })}
+                  />
+                  Kirim seluruh item
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="reprint-item-send-mode"
+                    checked={reprintPrint.itemMode === 'pending'}
+                    onChange={() => setReprintPrint({ ...reprintPrint, itemMode: 'pending' })}
+                  />
+                  Kirim tambahan yang belum terkirim
+                </label>
+              </div>
+              <div className="print-route-options">
+                {reprintRoutes.map((route) => (
+                  <label className="print-route-option" key={route.id}>
+                    <input
+                      type="checkbox"
+                      checked={reprintPrint.routeIds.includes(route.id)}
+                      onChange={(event) =>
+                        setReprintPrint({
+                          ...reprintPrint,
+                          routeIds: event.target.checked
+                            ? [...reprintPrint.routeIds, route.id]
+                            : reprintPrint.routeIds.filter((id) => id !== route.id),
+                        })
+                      }
+                    />
+                    <span>
+                      <strong>{route.name}</strong>
+                      <small>
+                        {route.prints_receipt
+                          ? 'Bill kasir penuh'
+                          : categories
+                              .filter((category) => route.category_ids.includes(category.id))
+                              .map((category) => category.name)
+                              .join(', ') || 'Tiket kategori'}{' '}
+                        | {route.paper_width_mm} mm | {route.transport.toUpperCase()}
+                      </small>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {!reprintRoutes.length && <p className="empty-state">Tidak ada rute aktif yang cocok untuk item order ini.</p>}
+              <div className="form-actions">
+                <button className="quiet" onClick={() => setReprintPrint(null)}>
+                  Batal
+                </button>
+                <button className="primary" disabled={busy || !reprintPrint.routeIds.length} onClick={() => void printReprintNow()}>
+                  {busy ? 'Mengirim ke printer...' : 'Cetak ulang ke printer terpilih'}
                 </button>
               </div>
             </section>
