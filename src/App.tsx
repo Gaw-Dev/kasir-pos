@@ -147,6 +147,11 @@ export function App() {
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState('all');
   const [cart, setCart] = useState<CartLine[]>([]);
+  const [pendingAdd, setPendingAdd] = useState<{
+    product: Product;
+    qty: number;
+    note: string;
+  } | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'qris' | 'transfer'>('cash');
   const [paidInput, setPaidInput] = useState('50000');
   const [statusMsg, setStatusMsg] = useState('');
@@ -343,18 +348,34 @@ export function App() {
     setSessionUser(null);
     setSession(null);
     setCart([]);
+    setPendingAdd(null);
     setTab('pos');
   }
 
   function addToCart(product: Product) {
+    setPendingAdd({
+      product,
+      qty: 1,
+      note: '',
+    });
+  }
+
+  function confirmAddToCart() {
+    if (!pendingAdd) return;
+    const { product, qty, note } = pendingAdd;
+    const cleanQty = Math.max(1, Math.floor(qty || 1));
+    const cleanNote = note.trim();
     const variantNote = '';
-    const key = `${product.id}::${variantNote}`;
+    const key = `${product.id}::${variantNote}::${cleanNote}`;
+
     setCart((current) => {
       const found = current.find((line) => line.key === key);
       return found
-        ? current.map((line) => (line.key === key ? { ...line, qty: line.qty + 1 } : line))
-        : [...current, { key, product, variantNote, note: '', qty: 1 }];
+        ? current.map((line) => (line.key === key ? { ...line, qty: line.qty + cleanQty } : line))
+        : [...current, { key, product, variantNote, note: cleanNote, qty: cleanQty }];
     });
+
+    setPendingAdd(null);
   }
 
   function addTemporaryMenu(event: FormEvent<HTMLFormElement>) {
@@ -2960,6 +2981,72 @@ export function App() {
                   </div>
                 </>
               )}
+            </section>
+          </div>
+        )}
+
+        {pendingAdd && (
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setPendingAdd(null);
+            }}
+          >
+            <section className="print-route-modal" role="dialog" aria-modal="true" aria-labelledby="pending-add-title">
+              <div className="section-heading">
+                <div>
+                  <p className="eyebrow">KONFIRMASI MENU</p>
+                  <h2 id="pending-add-title">{pendingAdd.product.name}</h2>
+                  <small className="muted">
+                    {categories.find((category) => category.id === pendingAdd.product.category)?.name ?? pendingAdd.product.category}
+                    {' · '}
+                    {formatIdr(pendingAdd.product.base_price)}
+                  </small>
+                </div>
+                <button className="quiet" type="button" onClick={() => setPendingAdd(null)}>
+                  Tutup
+                </button>
+              </div>
+              <div className="form-grid">
+                <label>
+                  Jumlah (qty)
+                  <input
+                    type="number"
+                    min="1"
+                    value={pendingAdd.qty}
+                    onChange={(event) =>
+                      setPendingAdd((current) =>
+                        current ? { ...current, qty: Math.max(1, Number(event.target.value) || 1) } : null
+                      )
+                    }
+                  />
+                </label>
+                <label>
+                  Catatan item (opsional)
+                  <input
+                    value={pendingAdd.note}
+                    placeholder="Contoh: less sugar, no ice"
+                    onChange={(event) =>
+                      setPendingAdd((current) => (current ? { ...current, note: event.target.value } : null))
+                    }
+                  />
+                </label>
+              </div>
+              <div className="totals">
+                <div className="grand-total">
+                  <span>Subtotal item</span>
+                  <strong>{formatIdr(pendingAdd.product.base_price * Math.max(1, pendingAdd.qty || 1))}</strong>
+                </div>
+              </div>
+              <div className="form-actions">
+                <button className="quiet" type="button" onClick={() => setPendingAdd(null)}>
+                  Batal
+                </button>
+                <button className="primary" type="button" onClick={confirmAddToCart}>
+                  Masukkan ke bill
+                </button>
+              </div>
             </section>
           </div>
         )}
